@@ -101,10 +101,10 @@ public sealed partial class SimulationCore
                 else if (missing == 0 && (i.ShortageMask & bit) != 0)
                     Record(HistoryKind.SettlementRecovery, $"{p.Id}: {cargo}", new HistorySubjects(PortId: p.Id));
             }
-            ports[index] = Reprice(ResolveStationResearch(ResolveDemographics(p with { Stock = stock, Industry = i with
+            ports[index] = Reprice(PlanPublicWork(ResolveDemographics(AdvancePublicWork(ResolveStationResearch(p with { Stock = stock, Industry = i with
             {
                 UnmetDemand = unmet, ShortageMask = mask, DaysOperated = checked(i.DaysOperated + 1)
-            }})));
+            }})))));
         }
         var contracts = c.Contracts?.ToArray();
         if (contracts != null)
