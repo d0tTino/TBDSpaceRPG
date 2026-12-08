@@ -359,6 +359,14 @@ public partial class CampaignConsole : Control
         if (s.Associations is { Length: > 0 })
             crew.Text += "\n\nCREW ASSOCIATIONS\n" + string.Join("\n", s.Associations.Where(a => a.EndedSecond == null).Select(a =>
                 $"{a.Issue}: {a.Petition} | Supporters: {string.Join(", ", a.Supporters.Select(id => s.Crew.Single(p => p.Id == id).Name))} | Historical participants {a.Participants.Length}"));
+        if (s.Constitution is { } constitution)
+        {
+            crew.Text += $"\n\nSHIP CONSTITUTION\nCompulsory rest: {(constitution.CompulsoryRest ? "Ratified" : "Not ratified")} | Ration safeguard: {(constitution.RationSafeguard ? "Ratified" : "Not ratified")}";
+            crew.Text += $"\nNormal-ration food runway: {Core.NormalRationFoodRunway() / 86400.0:F1} days";
+            foreach (var ballot in constitution.Ballots!.TakeLast(5))
+                crew.Text += $"\n{ballot.Amendment}: {ballot.Status} | Vote day {ballot.ClosesSecond / 86400}" +
+                    (ballot.Votes == null ? "" : $" | {ballot.Votes.Count(v => v.Support)}/{ballot.Votes.Length} support");
+        }
         parents = s.Crew.Where(p => p.LifeStage == LifeStage.Adult).Select(p => p.Id).ToArray();
         parent.Clear();
         foreach (string id in parents) parent.AddItem(s.Crew.Single(p => p.Id == id).Name);
@@ -369,7 +377,7 @@ public partial class CampaignConsole : Control
                 or HistoryKind.SettlementRecovery or HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired
                 or HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered
                 or HistoryKind.DiplomaticRelationsChanged or HistoryKind.ShipReputationChanged or HistoryKind.DirectorDecision
-                or HistoryKind.AssociationFormed or HistoryKind.AssociationPetitionResponded or HistoryKind.AssociationPetitionOutcome or HistoryKind.AssociationEnded).TakeLast(24).Select(h =>
+                or HistoryKind.AssociationFormed or HistoryKind.AssociationPetitionResponded or HistoryKind.AssociationPetitionOutcome or HistoryKind.AssociationEnded or HistoryKind.CharterBallotOpened or HistoryKind.CharterBallotResolved or HistoryKind.CharterRestEnforced or HistoryKind.CharterRationsEnforced).TakeLast(24).Select(h =>
                     $"Day {h.Second / 86400.0:F1} | {h.Kind}: {h.Detail}"));
     }
 
@@ -455,6 +463,15 @@ public partial class CampaignConsole : Control
             if (resolvedGroup.Petition != PetitionStatus.Fulfilled || resolvedGroup.Participants.Length != 4 ||
                 narrativeArcs.Single(a => a.Id == "association:" + collective.Id).Status != NarrativeArcStatus.Completed)
                 throw new InvalidOperationException("Collective petition continuity failed.");
+            var constitution = Core.Snapshot().Constitution!;
+            if (!constitution.RationSafeguard || constitution.Ballots!.Single().Status != BallotStatus.Ratified ||
+                !crew.Text.Contains("SHIP CONSTITUTION") ||
+                !narrativeArcs.Any(a => a.Kind == NarrativeArcKind.CharterBallot && a.Status == NarrativeArcStatus.Completed))
+                throw new InvalidOperationException("Constitutional evolution failed.");
+            bool prohibited = false;
+            try { Core.SetRations(RationPolicy.Reduced); }
+            catch (InvalidOperationException) { prohibited = true; }
+            if (!prohibited) throw new InvalidOperationException("Charter did not bind captain.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
