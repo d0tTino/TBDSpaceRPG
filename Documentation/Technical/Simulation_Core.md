@@ -451,3 +451,55 @@ delivery, so no personal credit is attributed. There is no automatic
 family-wide story synthesis or AI-generated dialogue. The archive derives
 from saved history on demand; very large histories will need indexing and
 pagination. Graphical playtesting remains outstanding.
+
+## Individual crew agency
+
+New campaigns enable optional crew agency after life cycles and managed
+maintenance. Older saves without agency retain their previous behavior.
+Each resident has a persistent ambition, captain trust (-100 to 100),
+experienced days, reduced-ration and overwork memories, current concern,
+recovery progress, protected rest allocation and personal project progress.
+Newborns begin with a learning ambition and neutral trust; they do not inherit
+their parents' grievances. Personal reviews begin at adulthood.
+
+At each world-day boundary, after maintenance, personal activities and
+mentorship, agency records a reduced-ration day if at least half a world
+day of actual reduced-ration exposure has accumulated. Partial-day exposure
+is integrated in exact seconds and survives save/load. Three consecutive
+captain-ordered shifts ending at fatigue 75 or higher raise an overwork
+concern; seven consecutive reduced-ration days raise a ration concern
+for residents sensitive to rationing. Overwork lowers trust by two per
+qualifying day, reduced rations by one per qualifying sensitive day.
+Only one concern is active at once. Seven consecutive improving days
+resolve it, restoring five trust points without deleting past exposure.
+Every 30 stable days restores one point of negative trust. Trust modifies
+autonomous maintenance willingness by trust / 5 (integer arithmetic).
+
+A resident with an overwork concern temporarily prioritizes rest. The
+Director can offer seven protected daily rest shifts. Granting leave
+releases incompatible maintenance assignments and blocks further orders,
+volunteering and mentorship during the allocation. Actual protected rest
+raises trust by two per day; the command itself grants no instant trust.
+The player can also respond to ration concerns by restoring normal rations.
+These decisions remain subject to the same simulation and revision checks
+as other Director actions. Legacy manual maintenance is unavailable while
+agency is enabled; captain orders and delegation remain available.
+
+Thirty relevant voluntary activity days complete a personal project:
+maintenance for Duty, study for Learning, shared leisure for Social, or
+rest for Rest. Compulsory maintenance, protected rest and active grievances
+do not count as personal project progress. A learning adult with at least
+one completed project and engineering competency >= 80 changes ambition
+to Duty. Retiring Duty residents change ambition to Social. These are
+provisional behavioral rules, not a comprehensive psychology model.
+Personal projects currently contribute historical milestones and ambition
+development rather than a separate inventory or technology reward.
+
+Concerns, responses, ambition changes and project milestones carry exact
+crew IDs in the saved chronicle. The roster and life archive expose the
+individual's trust, aspirations and experience; the Director links current
+concerns to their life arc. Captain orders can still compel work except
+during protected rest; there is no mutiny, freeform opinion, faction
+membership, autonomous dialogue or arbitrary personal goal planner yet.
+The 19-year regression verifies persistent grievances, changing ambitions,
+next-generation agency and time-partition/save-load determinism.
