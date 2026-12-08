@@ -54,6 +54,7 @@ public sealed partial class SimulationCore
             _ => 0L
         };
         if (p.Governance?.Policy == CivicPolicy.EmergencyConservation) resident = resident * 4 / 5;
+        if (cargo == Cargo.Water && StationTechnologyOperational(p, Technology.AdvancedRecycling)) resident = resident * 97 / 100;
         return checked(i.ConsumptionPerDay.Get(cargo) + resident);
     }
 
@@ -86,7 +87,7 @@ public sealed partial class SimulationCore
             foreach (var cargo in Commodities)
             {
                 // Production can satisfy same-day demand even if storage is full.
-                long available = checked(stock.Get(cargo) + i.ProductionPerDay.Get(cargo));
+                long available = checked(stock.Get(cargo) + StationProduction(p, cargo));
                 long demand = DailyDemand(p, cargo);
                 long consumed = Math.Min(available, demand);
                 long missing = demand - consumed;
@@ -99,10 +100,10 @@ public sealed partial class SimulationCore
                 else if (missing == 0 && (i.ShortageMask & bit) != 0)
                     Record(HistoryKind.SettlementRecovery, $"{p.Id}: {cargo}", new HistorySubjects(PortId: p.Id));
             }
-            ports[index] = Reprice(p with { Stock = stock, Industry = i with
+            ports[index] = Reprice(ResolveStationResearch(p with { Stock = stock, Industry = i with
             {
                 UnmetDemand = unmet, ShortageMask = mask, DaysOperated = checked(i.DaysOperated + 1)
-            }});
+            }}));
         }
         var contracts = c.Contracts?.ToArray();
         if (contracts != null)
