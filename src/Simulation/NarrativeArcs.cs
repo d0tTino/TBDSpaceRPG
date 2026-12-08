@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -29,7 +29,7 @@ public sealed partial class SimulationCore
                 HistoryKind.ContractExpired => c.Status == ContractStatus.Expired && c.ResolvedSecond == e.Second,
                 _ => false
             })) == true;
-        bool crewOnly = x.PortId == null && x.ContractId == null && x.AssociationId == null;
+        bool crewOnly = x.PortId == null && x.ContractId == null && x.AssociationId == null && x.BallotId == null;
         bool portOnly = x.CrewId == null && x.OtherCrewId == null && x.AssociationId == null;
         bool valid = e.Kind switch
         {
@@ -48,8 +48,12 @@ public sealed partial class SimulationCore
             HistoryKind.AssociationFormed or HistoryKind.AssociationSupportChanged or HistoryKind.AssociationPetitionResponded or
                 HistoryKind.AssociationPetitionOutcome or HistoryKind.AssociationEnded =>
                 x.CrewId == null && x.OtherCrewId == null && x.PortId == null && x.ContractId == null &&
-                x.AssociationId != null && s.Associations?.Any(a => a.Id == x.AssociationId && e.Second >= a.FormedSecond &&
+                x.BallotId == null && x.AssociationId != null && s.Associations?.Any(a => a.Id == x.AssociationId && e.Second >= a.FormedSecond &&
                     e.Second <= (a.EndedSecond ?? s.Second)) == true,
+            HistoryKind.CharterBallotOpened or HistoryKind.CharterBallotResolved =>
+                x.CrewId == null && x.OtherCrewId == null && x.PortId == null && x.ContractId == null && x.AssociationId == null &&
+                x.BallotId != null && s.Constitution?.Ballots?.Any(b => b.Id == x.BallotId &&
+                    (e.Kind == HistoryKind.CharterBallotOpened ? e.Second == b.OpenedSecond : b.Status != BallotStatus.Open && e.Second == b.ClosesSecond)) == true,
             _ => false
         };
         if (!valid) throw new InvalidDataException("Invalid structured history subjects.");
@@ -175,7 +179,20 @@ public sealed partial class SimulationCore
             arcs.Add(new NarrativeArc("association:" + a.Id, NarrativeArcKind.CrewAssociation, status,
                 "Crew association: " + a.Issue,
                 $"Petition {a.Petition}; {a.Supporters.Length} supporters at last review; {a.Participants.Length} historical participants.",
-                events, a.Participants.Select(CrewArcId).ToArray()));
+                events, a.Participants.Select(CrewArcId).Concat((s.Constitution?.Ballots ?? Array.Empty<CharterBallot>())
+                    .Where(b => b.AssociationId == a.Id).Select(b => "charter:" + b.Id)).ToArray()));
+        }
+        foreach (var b in s.Constitution?.Ballots ?? Array.Empty<CharterBallot>())
+        {
+            var milestones = tagged.Where(e => e.Subjects!.BallotId == b.Id).Select(EventMilestone).ToArray();
+            arcs.Add(new NarrativeArc("charter:" + b.Id, NarrativeArcKind.CharterBallot,
+                b.Status == BallotStatus.Open ? NarrativeArcStatus.Developing : b.Status == BallotStatus.Ratified
+                    ? NarrativeArcStatus.Completed : NarrativeArcStatus.Failed,
+                "Constitutional amendment: " + b.Amendment,
+                b.Status + (b.Votes == null ? $"; closes day {b.ClosesSecond / SecondsPerDay}" :
+                    $"; {b.Votes.Count(v => v.Support)}/{b.Votes.Length} eligible residents voted in favor."),
+                milestones, new[] { "association:" + b.AssociationId }.Concat((b.Votes ?? Array.Empty<CivicVote>())
+                    .Select(v => CrewArcId(v.CrewId))).ToArray()));
         }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
