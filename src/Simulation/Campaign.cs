@@ -27,13 +27,13 @@ public sealed record Settlement(string Id, string Name, double RadiusKm, double 
     CargoStock Stock, CargoStock CreditsPerKg, long Credits, SettlementIndustry? Industry = null, SettlementGovernance? Governance = null, SettlementResearch? Research = null);
 public sealed record CampaignState(string PortId, bool Docked, long Credits, long DryMassGrams,
     long FuelCapacityGrams, long MaximumWetMassGrams, double SpecificImpulseSeconds,
-    Settlement[] Settlements, DeliveryContract[]? Contracts = null, DiplomaticRelation[]? Relations = null, TechnologyLicense[]? Licenses = null);
+    Settlement[] Settlements, DeliveryContract[]? Contracts = null, DiplomaticRelation[]? Relations = null, TechnologyLicense[]? Licenses = null, FreightVessel[]? Freight = null);
 public sealed partial class SimulationCore
 {
     public const double SolarMu = 132712440018.0;
 
     private static CampaignState? CloneCampaign(CampaignState? campaign) =>
-        campaign == null ? null : campaign with { Settlements = campaign.Settlements.Select(CloneSettlement).ToArray(), Licenses = campaign.Licenses?.ToArray(), Contracts = campaign.Contracts?.ToArray(), Relations = campaign.Relations?.ToArray() };
+        campaign == null ? null : campaign with { Settlements = campaign.Settlements.Select(CloneSettlement).ToArray(), Licenses = campaign.Licenses?.ToArray(), Freight = campaign.Freight?.ToArray(), Contracts = campaign.Contracts?.ToArray(), Relations = campaign.Relations?.ToArray() };
 
     public void EnableCampaign(string startPort, long credits, long dryMassGrams, long fuelCapacityGrams,
         long maximumWetMassGrams, double specificImpulseSeconds, Settlement[] settlements)
@@ -166,6 +166,7 @@ public sealed partial class SimulationCore
         ValidateContracts(c, s.Second);
         ValidateGovernance(c, s.Second);
         ValidateTechnologyLicenses(s);
+        ValidateFreight(s);
         if (s.Voyage == null)
         {
             if (!c.Docked || s.Stage != VoyageStage.Idle) throw new InvalidDataException("Invalid initial docking state.");
