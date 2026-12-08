@@ -320,6 +320,10 @@ public partial class CampaignConsole : Control
         if (c.Relations is { Length: > 0 })
             settlements.Text += "\n\nDIPLOMATIC RELATIONS\n" + string.Join("\n", c.Relations.Select(r =>
                 $"{r.FirstPortId} / {r.SecondPortId}: {SimulationCore.RelationStatus(r.Standing)} ({r.Standing:+0;-0;0})"));
+        if (c.Freight != null)
+            settlements.Text += "\n\nINDEPENDENT FREIGHT\n" + (c.Freight.Length == 0 ? "No vessels constructed yet." :
+                string.Join("\n", c.Freight.Select(v => $"{v.Id} | Owner {v.OwnerPort} | {v.Stage} | Port {v.PortId} | Completed trips {v.CompletedTrips}" +
+                    (v.Trip is { } trip ? $" | {v.CargoGrams / 1000.0:F1} kg {trip.Cargo} to {trip.Destination} | Fuel {v.FuelGrams / 1000.0:F1} kg | Departure day {trip.DepartureSecond / 86400.0:F2} | Arrival day {trip.ArrivalSecond / 86400.0:F2}" : ""))));
         offers = Core.DeliveryOffers();
         offerChoice.Clear();
         foreach (var o in offers)
@@ -574,6 +578,37 @@ public partial class CampaignConsole : Control
                 !researchStatus.Text.Contains("Licensed from earth") ||
                 !narrativeArcs.Any(a => a.Id == "station-tech:earth:PrecisionFabrication"))
                 throw new InvalidOperationException("Technology exchange presentation or persistence failed.");
+            navigation = CampaignScenario.Create();
+            Core.AdvanceTo(SimulationCore.SecondsPerDay);
+            var freightState = Core.Snapshot();
+            var vessel = freightState.Campaign!.Freight!.Single(v => v.OwnerPort == "earth");
+            var trip = vessel.Trip ?? throw new InvalidOperationException("No autonomous shipment booked.");
+            var origin = freightState.Campaign.Settlements.Single(p => p.Id == trip.Origin);
+            var target = freightState.Campaign.Settlements.Single(p => p.Id == trip.Destination);
+            double AngleAt(Settlement p, long epoch)
+            {
+                double rate = Math.Sqrt(SimulationCore.SolarMu / p.RadiusKm) / p.RadiusKm;
+                return p.EpochAngle + rate * (epoch % (2 * Math.PI / rate));
+            }
+            var parameters = new TransferParameters(origin.RadiusKm, target.RadiusKm, SimulationCore.SolarMu,
+                AngleAt(origin, trip.BookedSecond), AngleAt(target, trip.BookedSecond),
+                SimulationCore.FreightDryGrams + trip.InitialGrams + trip.InitialFuelGrams, SimulationCore.FreightIsp);
+            var analytic = OrbitalMechanics.OrbitPlanner.PlanCircularTransfer(parameters.OriginRadiusKm,
+                parameters.DestinationRadiusKm, parameters.CentralMu, parameters.OriginAngle, parameters.DestinationAngle);
+            var burns = MissionSimulation.Burns(parameters, analytic);
+            if (trip.DepartureSecond - trip.BookedSecond != (long)Math.Ceiling(analytic.WaitSeconds) ||
+                trip.ArrivalSecond - trip.DepartureSecond != (long)Math.Ceiling(analytic.FlightSeconds) ||
+                trip.DepartureFuelGrams != burns.departure || trip.ArrivalFuelGrams != burns.arrival)
+                throw new InvalidOperationException("Freight schedule differs from player orbital planner.");
+            Core.AdvanceTo(trip.DepartureSecond + 1);
+            Core.Save(path);
+            navigation = new CampaignNavigation(SimulationCore.Load(path));
+            Core.AdvanceTo(trip.ArrivalSecond);
+            Refresh();
+            if (Core.Snapshot().Campaign!.Freight!.Single(v => v.Id == vessel.Id).CompletedTrips != 1 ||
+                !settlements.Text.Contains("INDEPENDENT FREIGHT") ||
+                !narrativeArcs.Single(a => a.Id == "fleet:" + vessel.Id).Milestones.Any(m => m.Text.Contains("FreightDelivered")))
+                throw new InvalidOperationException("Independent freight continuity or presentation failed.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
