@@ -12,6 +12,7 @@ public partial class CampaignConsole : Control
     private Label overview = null!, market = null!, route = null!, history = null!, error = null!, crew = null!;
     private OptionButton destination = null!, commodity = null!, parent = null!;
     private SpinBox quantity = null!;
+    private VoyagePlot plot = null!;
     private LineEdit childName = null!;
     private string[] destinations = Array.Empty<string>(), parents = Array.Empty<string>();
     private string SavePath => ProjectSettings.GlobalizePath("user://campaign.json");
@@ -37,6 +38,8 @@ public partial class CampaignConsole : Control
         Button(travel, "Commit transfer", () => navigation.Depart(SelectedDestination()));
         Button(travel, "Dock at arrival", () => Core.DockAtArrival());
         route = Output(content);
+        plot = new VoyagePlot { CustomMinimumSize = new Vector2(320, 280), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        content.AddChild(plot);
         var time = new HBoxContainer();
         content.AddChild(time);
         Button(time, "Advance 1 day", () => Advance(1));
@@ -118,8 +121,12 @@ public partial class CampaignConsole : Control
     private void Preview()
     {
         var plan = navigation.Preview(SelectedDestination());
+        var s = Core.Snapshot();
+        string warning = plan.FuelGrams > s.FuelGrams ? " | INSUFFICIENT FUEL" : "";
+        double runway = Core.Forecast().SecondsUntilShortage / 86400.0;
+        if (runway < plan.WaitDays + plan.FlightDays) warning += " | SUPPLY RISK AT CURRENT RATES";
         route.Text = FormattableString.Invariant(
-            $"{plan.Origin} -> {plan.Destination} | Wait {plan.WaitDays:F2} d | Flight {plan.FlightDays:F2} d | Delta-v {plan.DeltaV:F3} km/s | Required propellant {plan.FuelGrams / 1000.0:F1} kg");
+            $"{plan.Origin} -> {plan.Destination} | Wait {plan.WaitDays:F2} d | Flight {plan.FlightDays:F2} d | Delta-v {plan.DeltaV:F3} km/s | Required propellant {plan.FuelGrams / 1000.0:F1} kg{warning}");
     }
 
     private void Advance(int days) => Core.AdvanceTo(checked(Core.Snapshot().Second + days * SimulationCore.SecondsPerDay));
@@ -165,6 +172,10 @@ public partial class CampaignConsole : Control
         destination.Clear();
         foreach (string id in destinations) destination.AddItem(c.Settlements.Single(p => p.Id == id).Name);
         destination.Select(Math.Max(0, Array.IndexOf(destinations, selected)));
+        plot.UpdateVoyage(new MissionSimulation(Core));
+        if (c.Docked) Preview();
+        else if (s.Voyage is { } leg)
+            route.Text = FormattableString.Invariant($"Committed transfer: departure day {leg.DepartureSecond / 86400.0:F2} | arrival day {leg.ArrivalSecond / 86400.0:F2} | Planned burn {(leg.DepartureFuelGrams + leg.ArrivalFuelGrams) / 1000.0:F1} kg");
         market.Text = c.Docked ? $"Treasury: {port.Credits} credits\n" + string.Join("\n", Enum.GetValues<Cargo>().Select(k =>
             $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available, {port.CreditsPerKg.Get(k)} credits/kg")) : "Market unavailable until docking.";
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
