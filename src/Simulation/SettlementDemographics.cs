@@ -76,7 +76,7 @@ public sealed partial class SimulationCore
             // One additional trained worker per annual review, if a qualified
             // mentor and a genuine material reserve are available.
             int availableMentors = cohorts.Where(x => x.Age >= 18 && x.Age < 65).Sum(x => x.Skilled);
-            int seats = Math.Min(AnnualTrainingCapacity(p), availableMentors * 4);
+            int seats = Math.Min(AnnualTrainingCapacity(p), Math.Max(0, availableMentors - ConstructionWorkers(p)) * 4);
             if (shortageDays == 0 && availableMentors > ConstructionWorkers(p))
                 while (trained < seats && stock.Material - 1000 >= i.TargetStock.Material / 4)
                 {
