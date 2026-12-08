@@ -22,7 +22,13 @@ public sealed partial class SimulationCore
         bool Crew(string? id) => id != null && s.Crew.Any(c => c.Id == id);
         bool Port(string? id) => id != null && s.Campaign?.Settlements.Any(p => p.Id == id) == true;
         bool Contract(string? id) => id != null && s.Campaign?.Contracts?.Any(c =>
-            c.Id == id && c.PortId == x.PortId) == true;
+            c.Id == id && c.PortId == x.PortId && (e.Kind switch
+            {
+                HistoryKind.ContractAccepted => c.AcceptedSecond == e.Second,
+                HistoryKind.ContractDelivered => c.Status == ContractStatus.Delivered && c.ResolvedSecond == e.Second,
+                HistoryKind.ContractExpired => c.Status == ContractStatus.Expired && c.ResolvedSecond == e.Second,
+                _ => false
+            })) == true;
         bool crewOnly = x.PortId == null && x.ContractId == null;
         bool portOnly = x.CrewId == null && x.OtherCrewId == null;
         bool valid = e.Kind switch
@@ -46,7 +52,7 @@ public sealed partial class SimulationCore
     private static string ContractArcId(string id) => "delivery:" + id;
     private static string CivicArcId(long sequence) => "civic-crisis:" + sequence.ToString(CultureInfo.InvariantCulture);
     private static ArcMilestone EventMilestone(HistoryEvent e) => new(
-        "history:" + e.Sequence.ToString(CultureInfo.InvariantCulture), e.Second, e.Sequence, e.Detail);
+        "history:" + e.Sequence.ToString(CultureInfo.InvariantCulture), e.Second, e.Sequence, e.Kind + ": " + e.Detail);
 
     // A deterministic projection of immutable historical facts and authoritative
     // persistent identities. No independently mutable story state.
