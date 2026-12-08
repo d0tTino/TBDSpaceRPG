@@ -112,9 +112,12 @@ public sealed partial class SimulationCore
                 if (contract.Status != ContractStatus.Accepted || contract.DeadlineSecond > state.Second) continue;
                 int port = Array.FindIndex(ports, p => p.Id == contract.PortId);
                 ports[port] = ports[port] with { Credits = checked(ports[port].Credits + contract.RewardCredits) };
+                int? reputation = ports[port].Governance?.ShipReputation;
                 ports[port] = AdjustReputation(ports[port], -8);
                 contracts[index] = contract with { Status = ContractStatus.Expired, ResolvedSecond = state.Second };
                 Record(HistoryKind.ContractExpired, contract.Id);
+                if (reputation.HasValue && ports[port].Governance!.ShipReputation != reputation.Value)
+                    Record(HistoryKind.ShipReputationChanged, $"{contract.PortId}: {reputation} -> {ports[port].Governance!.ShipReputation}");
             }
         state = state with { Campaign = c with { Settlements = ports, Contracts = contracts } };
         ResolveGovernance();
