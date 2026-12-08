@@ -21,7 +21,7 @@ for a second time system.
   processes exact mission boundaries. Equal commands with different advance
   step sizes yield the same final state and ordered history.
 - Crew identities are stable IDs with a name, role and birth timestamp. The
-  current roster is fixed during a scenario; there is no birth/death model yet.
+  ordinary voyage roster remains fixed unless life cycles are enabled.
 - Normal and reduced food rations are explicit player commands. Reduced rations
   lower food consumption by 25% (rounded conservatively to whole grams/person/day).
   Each individual has a fixed-point morale score and a configurable ration stress
@@ -53,8 +53,8 @@ for a second time system.
    stream for reproducible failures. Advance time to the next meaningful event.
 4. Extend the maintenance-specific autonomy model into general work assignments,
    long-term individual goals, health, and personal history.
-   Introduce aging, education, retirement, birth/death and succession only once
-   these consequences can be demonstrated in a small scenario.
+   Extend the tested habitat life cycles into a unified campaign, housing,
+   family decisions, production and a more realistic demographic model.
 5. Add a constrained AI Director adapter. Provide verified world facts and
    typed event IDs, allow narrative proposals, and validate mechanical effects
    through the simulation command interface. Offline deterministic templates
@@ -130,3 +130,44 @@ long-term goal changes or detailed emotions. The pair selection is intended
 for a small crew; large populations will require indexed relationships and
 a more scalable scheduler. The UI reports the last resolved day's activities,
 not live real-time actions.
+
+## Generational continuity
+
+Life cycles are opt-in, with default thresholds of adulthood at 18,
+retirement at 65 and scenario mortality at 85 (365-day simulation years).
+A separate CrewHistoryLab scene opens a long-duration habitat with two
+founders and their named child. It uses the same Simulation Core, finite
+resource ledger, maintenance and autonomous crew rules, but no orbital
+transfer. The ordinary Mars voyage retains its existing roster semantics.
+
+Residents retain a permanent identity, birth timestamp, optional death
+timestamp, parent references, generation index, mentor and education
+history. A birth is an explicit scenario command requiring a unique ID,
+one or two distinct living adult parent references and available population
+capacity. Parenthood is never inferred from friendship; no autonomous
+fertility or relationship-consent model is claimed. Every living resident
+consumes the same provisional per-person supplies; deceased residents
+consume nothing and remain in the historical roster.
+
+At daily boundaries, age transitions resolve before maintenance. Children
+and retirees cannot be assigned active maintenance. Invalidated assignments
+are cleared; autonomous staffing can choose a replacement. Children aged
+six or older receive mentorship when a qualified adult or retired mentor
+is available. Missed sessions preserve the established mentor identity.
+Every 30 mentored days raises competency by one, capped at 70 for childhood
+education. The chief engineer is a standing responsibility distinct from
+daily staffing. A vacancy prefers a qualified adult mentored by the
+outgoing chief, then engineering skill and stable ID. Birth, maturity,
+retirement, death, mentoring and succession are recorded in history.
+
+The habitat console advances by months or years, registers named births,
+shows parent/mentor links and engineering succession, and saves separately
+from the voyage console. Its 38-year smoke scenario exercises three
+generations, a mid-scenario save, retirement, succession and death.
+
+These thresholds and rates are deliberately simplified game balance, not
+real demographic forecasts. Births are manual, mortality is a fixed
+scenario age, childhood nutrition is not specialized, housing is represented
+by capacity, and the habitat starts with large finite stores rather than
+a closed-loop production economy. This scene is not a real long-duration
+orbital mission or a unified campaign save. No graphical playtest yet.
