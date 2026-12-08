@@ -16,6 +16,7 @@ public static class CampaignScenario
         }, new ConsumptionRates(1000, 2000), 100000, 4000000, 10000000);
         core.EnableLifeCycles(populationCapacity: 6);
         core.DelegateMaintenance();
+        core.EnableCrewAgency();
         core.EnableEconomy(new EconomyDesign(3000, 500, 1000, 800, 500, 6000, 90, 200,
             500000, 10000000, 10000), 12000000, 2000000, 5000);
         var earth = new Settlement("earth", "Earth orbital station", 149597870.7, 0,
