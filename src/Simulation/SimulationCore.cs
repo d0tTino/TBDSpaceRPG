@@ -9,17 +9,22 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed }
 public enum RationPolicy { Normal, Reduced }
+public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
+public enum CrewPriority { Duty, Learning, Social, Rest }
+public enum CrewActivity { Routine, Maintenance, Rest, Study, Socialize }
 
 public sealed record CrewMember(string Id, string Name, string Role, long BirthSecond,
-    long MoraleUnits = 8640000, int RationStressPerDay = 2, int EngineeringSkill = 30, int MaintenanceShifts = 0)
+    long MoraleUnits = 8640000, int RationStressPerDay = 2, int EngineeringSkill = 30, int MaintenanceShifts = 0,
+    CrewPriority Priority = CrewPriority.Duty, int Fatigue = 0,
+    CrewActivity LastActivity = CrewActivity.Routine, int StudyDays = 0)
 {
     public decimal Morale => MoraleUnits / 86400m;
 }
-public sealed record CrewRelationship(string FirstId, string SecondId, int Trust, long SharedShifts);
+public sealed record CrewRelationship(string FirstId, string SecondId, int Trust, long SharedShifts, int Affinity = 0, long SocialDays = 0);
 public sealed record MaintenanceState(int ConditionBasisPoints, string? LeadId, string? AssistantId,
-    CrewRelationship[] Relationships, long CompletedShifts = 0);
+    CrewRelationship[] Relationships, long CompletedShifts = 0, CrewManagementMode Mode = CrewManagementMode.Manual);
 public sealed record SupplyForecast(long SecondsUntilShortage, long? SecondsToArrival,
     double? FoodBalanceAtArrivalGrams, double? WaterBalanceAtArrivalGrams,
     ResourceShortage LimitingSupply);
@@ -189,15 +194,101 @@ public sealed class SimulationCore
             assistantId != null && (!state.Crew.Any(c => c.Id == assistantId) || leadId == assistantId))
             throw new ArgumentException("Choose distinct existing crew members.");
         var current = state.Maintenance ?? new MaintenanceState(10000, null, null, Array.Empty<CrewRelationship>());
-        if (state.Maintenance != null && current.LeadId == leadId && current.AssistantId == assistantId)
+        if (state.Maintenance != null && current.Mode == CrewManagementMode.Manual &&
+            current.LeadId == leadId && current.AssistantId == assistantId)
             return;
-        state = state with { Maintenance = current with { LeadId = leadId, AssistantId = assistantId } };
+        state = state with { Maintenance = current with { LeadId = leadId, AssistantId = assistantId,
+            Mode = CrewManagementMode.Manual } };
         Record(HistoryKind.MaintenanceAssigned, $"lead={leadId ?? "none"};assistant={assistantId ?? "none"}");
+    }
+
+    public void DelegateMaintenance()
+    {
+        var m = state.Maintenance ?? new MaintenanceState(10000, null, null, Array.Empty<CrewRelationship>());
+        if (m.Mode == CrewManagementMode.Autonomous) return;
+        state = state with { Maintenance = m with { Mode = CrewManagementMode.Autonomous,
+            LeadId = null, AssistantId = null } };
+        Record(HistoryKind.CrewManagementChanged, "Autonomous crew decisions");
+    }
+
+    public void OrderMaintenance(string? leadId, string? assistantId = null)
+    {
+        if (leadId == null && assistantId != null ||
+            leadId != null && !state.Crew.Any(c => c.Id == leadId) ||
+            assistantId != null && (!state.Crew.Any(c => c.Id == assistantId) || leadId == assistantId))
+            throw new ArgumentException("Choose distinct existing crew members.");
+        var m = state.Maintenance ?? new MaintenanceState(10000, null, null, Array.Empty<CrewRelationship>());
+        if (m.Mode == CrewManagementMode.CaptainOrders && m.LeadId == leadId && m.AssistantId == assistantId) return;
+        state = state with { Maintenance = m with { Mode = CrewManagementMode.CaptainOrders,
+            LeadId = leadId, AssistantId = assistantId } };
+        Record(HistoryKind.CrewManagementChanged, $"Captain orders: lead={leadId ?? "none"};assistant={assistantId ?? "none"}");
+    }
+
+    private static CrewRelationship? Relationship(IEnumerable<CrewRelationship> pairs, string a, string b)
+    {
+        if (string.CompareOrdinal(a, b) > 0) (a, b) = (b, a);
+        return pairs.FirstOrDefault(p => p.FirstId == a && p.SecondId == b);
+    }
+
+    private static int WorkOutput(CrewMember person, bool managed)
+    {
+        int output = person.EngineeringSkill * (100 + (int)person.Morale) / 200;
+        return managed ? output * (200 - person.Fatigue) / 200 : output;
+    }
+
+    // Individuals volunteer according to their own goals and fatigue; the
+    // coordinator chooses a viable team from those volunteers.
+    private MaintenanceState SelectAutonomousTeam(MaintenanceState m)
+    {
+        int urgency = m.ConditionBasisPoints < DegradedThreshold ? 60 :
+            m.ConditionBasisPoints < 8500 ? 25 : 0;
+        int Preference(CrewMember p) => p.Priority switch
+        {
+            CrewPriority.Duty => 20,
+            CrewPriority.Learning => 10,
+            CrewPriority.Social => 0,
+            _ => -15
+        };
+        int Willingness(CrewMember p) =>
+            WorkOutput(p, true) + Preference(p) + urgency - p.Fatigue - 15;
+        var candidates = state.Crew.Where(p => p.Fatigue < (urgency == 60 ? 95 : 75) && Willingness(p) > 0)
+            .OrderBy(p => p.Id, StringComparer.Ordinal).ToArray();
+        string? lead = null, assistant = null;
+        int best = 0;
+        foreach (var a in candidates)
+        {
+            int leadScore = Willingness(a);
+            if (leadScore > best)
+            {
+                best = leadScore;
+                lead = a.Id;
+                assistant = null;
+            }
+            foreach (var b in candidates)
+            {
+                if (a.Id == b.Id) continue;
+                var relationship = Relationship(m.Relationships, a.Id, b.Id);
+                int score = leadScore + Willingness(b) / 2 - 15 +
+                    (relationship?.Trust ?? 0) / 5 + (relationship?.Affinity ?? 0) / 10;
+                if (score > best)
+                {
+                    best = score;
+                    lead = a.Id;
+                    assistant = b.Id;
+                }
+            }
+        }
+        if (lead != m.LeadId || assistant != m.AssistantId)
+            Record(HistoryKind.MaintenanceAssigned, $"crew decision: lead={lead ?? "none"};assistant={assistant ?? "none"}");
+        return m with { LeadId = lead, AssistantId = assistant };
     }
 
     private void ResolveMaintenanceShift()
     {
         var m = state.Maintenance!;
+        bool managed = m.Mode != CrewManagementMode.Manual;
+        if (m.Mode == CrewManagementMode.Autonomous)
+            m = SelectAutonomousTeam(m);
         var crew = state.Crew.ToArray();
         int lead = Array.FindIndex(crew, c => c.Id == m.LeadId);
         int assistant = Array.FindIndex(crew, c => c.Id == m.AssistantId);
@@ -212,11 +303,8 @@ public sealed class SimulationCore
             pairIndex = relationships.FindIndex(x => x.FirstId == first && x.SecondId == second);
             if (pairIndex >= 0) trust = relationships[pairIndex].Trust;
         }
-        // Even at zero morale, half of the trained competency remains usable.
-        int Output(CrewMember member) =>
-            member.EngineeringSkill * (100 + (int)member.Morale) / 200;
-        int repair = lead < 0 ? 0 : Output(crew[lead]);
-        if (assistant >= 0) repair += Output(crew[assistant]) / 2 + trust / 5;
+        int repair = lead < 0 ? 0 : WorkOutput(crew[lead], managed);
+        if (assistant >= 0) repair += WorkOutput(crew[assistant], managed) / 2 + trust / 5;
         repair = Math.Max(0, repair);
         const int wear = 45;
         int condition = Math.Clamp(m.ConditionBasisPoints - wear + repair, 0, 10000);
@@ -235,9 +323,13 @@ public sealed class SimulationCore
         {
             long shared = pairIndex < 0 ? 0 : relationships[pairIndex].SharedShifts;
             int nextTrust = Math.Clamp(trust + (repair >= wear ? 1 : -1), -50, 50);
-            var pair = new CrewRelationship(first, second, nextTrust, checked(shared + 1));
+            var pair = (pairIndex < 0 ? new CrewRelationship(first, second, 0, 0) : relationships[pairIndex])
+                with { Trust = nextTrust, SharedShifts = checked(shared + 1) };
+            if (managed && trust > -10 && nextTrust <= -10)
+                Record(HistoryKind.CrewConflict, $"{first} and {second}: repeated unsuccessful maintenance shifts");
             if (pairIndex < 0) relationships.Add(pair); else relationships[pairIndex] = pair;
         }
+        if (managed) ResolvePersonalActivities(crew, lead, assistant, relationships);
         state = state with { Crew = crew, Maintenance = m with
         {
             ConditionBasisPoints = condition,
@@ -249,6 +341,54 @@ public sealed class SimulationCore
             Record(HistoryKind.SystemDegraded, "Water recycler: increased water demand");
         else if (m.ConditionBasisPoints < DegradedThreshold && condition >= DegradedThreshold)
             Record(HistoryKind.SystemRestored, "Water recycler: normal water demand");
+    }
+
+    private void ResolvePersonalActivities(CrewMember[] crew, int lead, int assistant,
+        List<CrewRelationship> relationships)
+    {
+        var social = new List<int>();
+        for (int i = 0; i < crew.Length; i++)
+        {
+            var p = crew[i];
+            if (i == lead || i == assistant)
+                crew[i] = p with { Fatigue = Math.Min(100, p.Fatigue + 25), LastActivity = CrewActivity.Maintenance };
+            else if (p.Fatigue >= 40 || p.Priority == CrewPriority.Rest)
+                crew[i] = p with { Fatigue = Math.Max(0, p.Fatigue - 35), LastActivity = CrewActivity.Rest };
+            else if (p.Priority == CrewPriority.Learning)
+            {
+                int days = p.StudyDays == int.MaxValue ? int.MaxValue : p.StudyDays + 1;
+                int skill = days != p.StudyDays && days % 10 == 0
+                    ? Math.Min(100, p.EngineeringSkill + 1) : p.EngineeringSkill;
+                crew[i] = p with { StudyDays = days, EngineeringSkill = skill,
+                    Fatigue = Math.Min(100, p.Fatigue + 5), LastActivity = CrewActivity.Study };
+            }
+            else if (p.Priority == CrewPriority.Social)
+                social.Add(i);
+            else
+                crew[i] = p with { Fatigue = Math.Max(0, p.Fatigue - 15), LastActivity = CrewActivity.Routine };
+        }
+        // Choose familiar companions first, with stable identity tie-breaks.
+        social = social.OrderBy(i => crew[i].Id, StringComparer.Ordinal).ToList();
+        while (social.Count > 1)
+        {
+            int a = social[0];
+            social.RemoveAt(0);
+            int b = social.OrderByDescending(i => Relationship(relationships, crew[a].Id, crew[i].Id)?.Affinity ?? 0)
+                .ThenBy(i => crew[i].Id, StringComparer.Ordinal).First();
+            social.Remove(b);
+            string first = crew[a].Id, second = crew[b].Id;
+            if (string.CompareOrdinal(first, second) > 0) (first, second) = (second, first);
+            int index = relationships.FindIndex(p => p.FirstId == first && p.SecondId == second);
+            var old = index < 0 ? new CrewRelationship(first, second, 0, 0) : relationships[index];
+            var next = old with { Affinity = Math.Min(50, old.Affinity + 1), SocialDays = checked(old.SocialDays + 1) };
+            if (index < 0) relationships.Add(next); else relationships[index] = next;
+            if (old.Affinity < 10 && next.Affinity >= 10)
+                Record(HistoryKind.CrewBondFormed, $"{first} and {second}: friendship formed through shared leisure");
+            foreach (int i in new[] { a, b })
+                crew[i] = crew[i] with { Fatigue = Math.Max(0, crew[i].Fatigue - 15), LastActivity = CrewActivity.Socialize };
+        }
+        foreach (int i in social)
+            crew[i] = crew[i] with { Fatigue = Math.Max(0, crew[i].Fatigue - 15), LastActivity = CrewActivity.Routine };
     }
 
     public void SetRations(RationPolicy policy)
@@ -377,7 +517,9 @@ public sealed class SimulationCore
                 string.IsNullOrWhiteSpace(member.Name) || string.IsNullOrWhiteSpace(member.Role) ||
                 member.BirthSecond > s.Second || member.MoraleUnits < 0 || member.MoraleUnits > MaxMorale ||
                 member.RationStressPerDay < 0 || member.RationStressPerDay > 100 ||
-                member.EngineeringSkill < 0 || member.EngineeringSkill > 100 || member.MaintenanceShifts < 0 || !ids.Add(member.Id))
+                member.EngineeringSkill < 0 || member.EngineeringSkill > 100 || member.MaintenanceShifts < 0 ||
+                member.Fatigue < 0 || member.Fatigue > 100 || member.StudyDays < 0 ||
+                !Enum.IsDefined(member.Priority) || !Enum.IsDefined(member.LastActivity) || !ids.Add(member.Id))
                 throw new InvalidDataException("Invalid or duplicate crew identity.");
 
         // Check the normal rate too, so switching policies cannot overflow.
@@ -390,15 +532,17 @@ public sealed class SimulationCore
         {
             if (m.ConditionBasisPoints < 0 || m.ConditionBasisPoints > 10000 ||
                 m.CompletedShifts < 0 || m.CompletedShifts > s.Second / SecondsPerDay ||
-                m.Relationships == null || m.LeadId != null && !ids.Contains(m.LeadId) ||
+                !Enum.IsDefined(m.Mode) || m.Relationships == null || m.LeadId != null && !ids.Contains(m.LeadId) ||
                 m.AssistantId != null && (m.LeadId == null || m.LeadId == m.AssistantId || !ids.Contains(m.AssistantId)))
                 throw new InvalidDataException("Invalid maintenance assignment.");
             var pairs = new HashSet<(string, string)>();
             foreach (var pair in m.Relationships)
                 if (pair == null || !ids.Contains(pair.FirstId) || !ids.Contains(pair.SecondId) ||
                     string.CompareOrdinal(pair.FirstId, pair.SecondId) >= 0 ||
-                    pair.Trust < -50 || pair.Trust > 50 || pair.SharedShifts <= 0 ||
-                    pair.SharedShifts > m.CompletedShifts || !pairs.Add((pair.FirstId, pair.SecondId)))
+                    pair.Trust < -50 || pair.Trust > 50 || pair.SharedShifts < 0 ||
+                    pair.Affinity < 0 || pair.Affinity > 50 || pair.SocialDays < 0 ||
+                    pair.SharedShifts > m.CompletedShifts || pair.SocialDays > m.CompletedShifts - pair.SharedShifts ||
+                    (pair.SharedShifts == 0 && pair.SocialDays == 0) || !pairs.Add((pair.FirstId, pair.SecondId)))
                     throw new InvalidDataException("Invalid crew relationship.");
         }
         long w = checked(WaterPerPerson(s.Rates, m) * s.Crew.LongLength);
