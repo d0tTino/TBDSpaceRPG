@@ -1484,7 +1484,8 @@ Check(cohortColony.Demographics!.Cohorts.SequenceEqual(cohortExpedition.Migrants
     cohortColony.Demographics.HousingCapacity == 12, "founders arrive with original age and skill distribution");
 Check(Canonical(demoMarket) == Canonical(SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(demoMarket))!)), "demographic frontier reload");
 var growthState = FrontierMarkets().Snapshot();
-var growth = SimulationCore.Restore(growthState with { Campaign = growthState.Campaign! with { Frontier = null, Freight = null, Enterprises = null } });
+// Keep founded enterprise identities in the chronicle; only disable the unbooked frontier.
+var growth = SimulationCore.Restore(growthState with { Campaign = growthState.Campaign! with { Frontier = null } });
 growth.EnableSettlementDemographics("earth", 31, new[] { new PopulationCohort(25, 26, 4),
     new PopulationCohort(64, 2, 1), new PopulationCohort(84, 2) });
 growth.AdvanceTo(Year);
