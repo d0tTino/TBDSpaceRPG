@@ -941,4 +941,14 @@ Check(charter.Snapshot().Constitution!.Ballots![0].Votes!.Length == 2, "ballot a
 Reject<InvalidDataException>(() => SimulationCore.Restore(charter.Snapshot() with {
     Constitution = charter.Snapshot().Constitution! with { CompulsoryRest = true }
 }), "unratified right rejected");
+// A law is an inherited institution, not an attribute of its founding voters.
+charter.RegisterBirth("citizen", "Next generation", "parent", "founder");
+charter.AdvanceTo(38 * Year);
+var inheritedCharter = charter.Snapshot();
+Check(inheritedCharter.Crew.Single(p => p.Id == "founder").LifeStage == LifeStage.Deceased, "founding voter can die");
+Check(inheritedCharter.Crew.Single(p => p.Id == "citizen").LifeStage == LifeStage.Adult, "later generation reaches citizenship");
+Check(inheritedCharter.Constitution!.RationSafeguard && inheritedCharter.Constitution.Ballots!.Single().Votes!.All(v => v.CrewId != "citizen"), "later generation inherits law without rewriting original vote");
+var inheritedReload = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(charter))!);
+Check(inheritedReload.GetNarrativeArcs().Single(a => a.Id == "charter:" + rationBallot.Id).Status == NarrativeArcStatus.Completed, "constitutional archive survives generations");
+Reject<InvalidOperationException>(() => inheritedReload.SetRations(RationPolicy.Reduced), "inherited institution still binds captain");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
