@@ -709,3 +709,63 @@ not autonomous station-to-station diplomacy, patent monopolies, a technology
 market simulation, or a physical research/production model. Installed station
 capabilities do not regress as ship capabilities do; station demographic and
 equipment models are still aggregate. All time advances on the shared clock.
+
+## Independent freight traffic
+
+New campaigns enable an optional autonomous freight fleet. Older saves without
+Freight retain earlier behavior. At daily review an industrial settlement can
+construct one permanent freight vessel using 5 tonnes of material and 500 kg
+of parts, while retaining a quarter of its target reserves of those commodities.
+Essential shortages and confidence emergencies prevent construction. Freighters
+have a 5 tonne dry mass, 5 tonne cargo capacity, 10 tonne fuel capacity and
+the same fictional 3000 s specific impulse as the player campaign.
+
+Docked vessels review remote deficits in stable essential-first commodity
+order. A shipment requires origin stock above target, a destination below
+half target after accounting for incoming freight, at least 100 kg of
+whole-kilogram cargo, adequate propellant, a funded destination treasury,
+and no strained bilateral relationship. Existing accepted player delivery
+contracts take precedence. No empty repositioning is modeled; a vessel
+without a feasible shipment waits at its current port. The fleet uses a
+public/common-carrier model: the current origin receives prepaid cargo
+revenue at its posted price and supplies the fuel in kind, even when the
+vessel is owned by another settlement. No private profit or operating
+budget is modeled. Price is not guaranteed to cover fuel value.
+
+Bookings remove actual cargo and all planned propellant from the origin.
+The destination pays the origin immediately; the player's treasury is not
+involved. Cargo remains aboard until the actual arrival and storage allows
+unloading. A full warehouse leaves the remaining cargo aboard for daily
+unloading retries. The freighter does not create or redeem a player contract.
+Incoming freight reduces subsequent new delivery offers but does not alter
+already accepted player contracts. The origin's treasury headroom includes
+existing player reward escrow.
+
+Freight route calculation uses the same circular, coplanar Hohmann phase
+and transfer equations, sequential rocket-equation burns and whole-second
+rounding as the player navigation adapter. The freighter solves the fuel
+mass including the fuel's own mass; routes exceeding capacity are rejected.
+The core freight calculation is separate from the Godot orbital adapter,
+with a production smoke parity check for identical parameters. Departure
+and arrival are exact additional boundaries on the shared simulation clock,
+not rounded to daily reviews. Daily settlement consumption precedes freight
+booking/unloading review; boundary arrivals are processed afterward.
+A blocked player ship still pauses the shared world clock.
+
+The campaign settlement reports expose fleet owner, current port, stage,
+cargo, fuel and planned departure/arrival. The Director reports active
+shipments and links to a stable vessel history covering construction,
+booking, departure, arrival and complete unloading. The restore validator
+checks vessel identities, route geometry and timing, fuel balance, cargo
+capacity and structured history subjects. Tests cover real procurement,
+mass and credit conservation, exact flight boundaries, save/reload,
+time partition invariance, warehouse congestion, player contract priority,
+diplomatic restrictions, lack of fuel and funding, and narrative identity.
+
+This is an initial public freight network rather than independent merchant
+firms. There is no vessel wear, named freight crew, fleet expansion beyond
+one vessel per owner, commercial profitability calculation, freight
+insurance, interception, cancellation, empty repositioning or physical
+docking animation. Fleet hardware and consumed fuel are explicitly removed
+from station stock but not simulated as separate salvageable components.
+Rates, thresholds and vessel specifications are provisional scenario choices.
