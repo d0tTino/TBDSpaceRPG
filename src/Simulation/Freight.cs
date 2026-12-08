@@ -98,7 +98,7 @@ public sealed partial class SimulationCore
             int fi = firms == null ? -1 : Array.FindIndex(firms, f => f.HomePort == p.Id);
             int total = fleet.Count(v => v.OwnerPort == p.Id);
             int active = fleet.Count(v => v.OwnerPort == p.Id && v.Stage != FreightStage.Retired);
-            if (p.Industry is not { } industry || (firms == null ? total > 0 : fi < 0 || active >= EnterpriseFleetLimit || total >= 16) ||
+            if (p.Industry is not { Population: > 0 } industry || WorkingPopulation(p) == 0 || (firms == null ? total > 0 : fi < 0 || active >= EnterpriseFleetLimit || total >= 16) ||
                 p.Stock.Material - FreightBuildMaterialGrams < industry.TargetStock.Material / 4 ||
                 p.Stock.Parts - FreightBuildPartsGrams < industry.TargetStock.Parts / 4 ||
                 p.Governance is { ConfidenceEmergency: true } || (industry.ShortageMask & 3) != 0) continue;
@@ -151,7 +151,7 @@ public sealed partial class SimulationCore
             if (v.Stage != FreightStage.Docked) continue;
             int oi = Array.FindIndex(ports, p => p.Id == v.PortId);
             var origin = ports[oi];
-            if (origin.Industry is not { } source || origin.Governance is { ConfidenceEmergency: true }) continue;
+            if (origin.Industry is not { Population: > 0 } source || WorkingPopulation(origin) == 0 || origin.Governance is { ConfidenceEmergency: true }) continue;
             // Stable order, essential cargo first. Respect outstanding player
             // commitments and all other freight already booked for a destination.
             bool booked = false;
@@ -160,7 +160,7 @@ public sealed partial class SimulationCore
             {
                 foreach (var dest in ports.OrderBy(p => p.Id, StringComparer.Ordinal).ToArray())
                 {
-                    if (dest.Id == origin.Id || dest.Industry is not { } target) continue;
+                    if (dest.Id == origin.Id || dest.Industry is not { Population: > 0 } target) continue;
                     if ((c.Relations ?? Array.Empty<DiplomaticRelation>()).Any(r =>
                         RelationStatus(r.Standing) == DiplomaticStatus.Strained &&
                         ((r.FirstPortId == origin.Id && r.SecondPortId == dest.Id) ||
