@@ -19,14 +19,24 @@ namespace SimpleKeplerOrbits
 
         public Vector3d GetRelativePositionAtTime(double time)
         {
-            double n = Math.Sqrt(gravitationalParameter / Math.Pow(semiMajorAxis, 3));
+            if (!IsFinite(semiMajorAxis) || semiMajorAxis <= 0 ||
+                !IsFinite(gravitationalParameter) || gravitationalParameter <= 0 ||
+                !IsFinite(eccentricity) || eccentricity < 0 || eccentricity >= 1 ||
+                !IsFinite(time) || !IsFinite(meanAnomalyAtEpoch) ||
+                !IsFinite(inclination) || !IsFinite(argumentOfPeriapsis) ||
+                !IsFinite(longitudeOfAscendingNode))
+                throw new ArgumentException("A finite elliptic orbit with positive axis and gravity is required.");
+
+            double n = Math.Sqrt(gravitationalParameter / semiMajorAxis) / semiMajorAxis;
             double M = meanAnomalyAtEpoch + n * time;
+            if (!IsFinite(n) || n <= 0 || !IsFinite(M))
+                throw new ArgumentException("Orbit exceeds numerical limits.");
             double E = SolveKepler(M, eccentricity);
             double cosE = Math.Cos(E);
             double sinE = Math.Sin(E);
-            double r = semiMajorAxis * (1 - eccentricity * cosE);
-            double xOrb = r * cosE - semiMajorAxis * eccentricity;
-            double yOrb = r * sinE * Math.Sqrt(1 - eccentricity * eccentricity);
+            // Focus-relative Cartesian coordinates, not radius times eccentric anomaly.
+            double xOrb = semiMajorAxis * (cosE - eccentricity);
+            double yOrb = semiMajorAxis * sinE * Math.Sqrt(1 - eccentricity * eccentricity);
 
             double cosW = Math.Cos(argumentOfPeriapsis);
             double sinW = Math.Sin(argumentOfPeriapsis);
@@ -42,14 +52,26 @@ namespace SimpleKeplerOrbits
             return new Vector3d(x, y, z);
         }
 
+        private static bool IsFinite(double value) =>
+            !double.IsNaN(value) && !double.IsInfinity(value);
+
         private static double SolveKepler(double M, double e)
         {
-            double E = M;
-            for (int i = 0; i < 5; i++)
+            // Elliptic Kepler's equation is monotone for 0 <= e < 1.
+            // Bisection converges even for highly eccentric orbits near periapsis.
+            M = Math.IEEERemainder(M, 2 * Math.PI);
+            if (e == 0 || M == 0 || Math.Abs(M) == Math.PI)
+                return M;
+            double low = -Math.PI, high = Math.PI;
+            for (int i = 0; i < 64; i++)
             {
-                E = E - (E - e * Math.Sin(E) - M) / (1 - e * Math.Cos(E));
+                double mid = low + (high - low) * 0.5;
+                if (mid - e * Math.Sin(mid) < M)
+                    low = mid;
+                else
+                    high = mid;
             }
-            return E;
+            return low + (high - low) * 0.5;
         }
     }
 }
