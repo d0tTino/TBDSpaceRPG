@@ -20,7 +20,7 @@ public sealed record EconomyState(EconomyDesign Design, PowerPolicy Policy,
     decimal ConstructionUsedUnits = 0, decimal EnergyUsedWattSeconds = 0);
 public sealed record EconomyFlow(int GenerationWatts, int EssentialWatts, int FoodWatts,
     int RecyclerWatts, int WorkshopWatts, int AdultOperators,
-    long FoodDemand, long WaterDemand, long FoodProduction, long WaterRecovery, long PartsProduction);
+    long FoodDemand, long WaterDemand, long FoodProduction, long WaterRecovery, long PartsProduction, int ResearchWatts = 0);
 
 public sealed partial class SimulationCore
 {
@@ -61,7 +61,7 @@ public sealed partial class SimulationCore
 
         // A daily maintenance assignment reserves those adults from production.
         // Production uses shared operator capacity, not a second task scheduler.
-        int operators = s.Crew.Count(c => c.LifeStage == LifeStage.Adult && !Protected(c) &&
+        int operators = s.Crew.Count(c => c.LifeStage == LifeStage.Adult && !Protected(c) && !ResearchReserved(s, c) &&
             c.Id != s.Maintenance?.LeadId && c.Id != s.Maintenance?.AssistantId);
         bool foodAvailable = operators > 0 && d.FoodGramsPerDay > 0;
         bool partsAvailable = operators > 0 && d.PartsGramsPerDay > 0;
@@ -79,12 +79,15 @@ public sealed partial class SimulationCore
         // two support full throughput. Water recovery is automatic.
         long Rated(long nominal, int supplied, int required) =>
             required == 0 ? 0 : (long)((decimal)nominal * supplied / required * Math.Min(operators, 2) / 2);
-        long recovery = d.RecyclerWatts == 0 ? 0 : (long)((decimal)water * d.RecoveryPercent *
+        int researchWatts = ResearchReady(s) ? Allocate(ResearchSpecification(s.Research!.ActiveProject!.Value).Watts) : 0;
+        int recoveryPercent = TechnologyOperational(s, Technology.AdvancedRecycling) ? Math.Min(98, d.RecoveryPercent + 3) : d.RecoveryPercent;
+        long partRating = TechnologyOperational(s, Technology.PrecisionFabrication) ? d.PartsGramsPerDay * 5 / 4 : d.PartsGramsPerDay;
+        long recovery = d.RecyclerWatts == 0 ? 0 : (long)((decimal)water * recoveryPercent *
             (s.Maintenance?.ConditionBasisPoints ?? 0) * recyclerWatts /
             (100m * 10000 * d.RecyclerWatts));
         return new EconomyFlow(d.GenerationWatts, essential, foodWatts, recyclerWatts,
             workshopWatts, operators, food, water, Rated(d.FoodGramsPerDay, foodWatts, d.FoodWatts),
-            recovery, Rated(d.PartsGramsPerDay, workshopWatts, d.WorkshopWatts));
+            recovery, Rated(partRating, workshopWatts, d.WorkshopWatts), researchWatts);
     }
 
     public EconomyFlow EconomyForecast() => state.Economy == null
@@ -135,6 +138,7 @@ public sealed partial class SimulationCore
 
     private void AdvanceEconomy(long seconds, EconomyFlow f)
     {
+        AdvanceResearch(seconds, f);
         var e = state.Economy!;
         var d = e.Design;
         // A full output tank curtails production without wasting the input.
@@ -147,7 +151,7 @@ public sealed partial class SimulationCore
         long water = (long)(state.WaterUnits - (decimal)f.WaterDemand * seconds + recovered);
         long parts = (long)Math.Min(e.MaterialUnits, Math.Min((decimal)f.PartsProduction * seconds,
             ToUnits(d.PartsCapacityGrams) - e.PartsUnits));
-        decimal energy = (decimal)(f.EssentialWatts + f.FoodWatts + f.RecyclerWatts + f.WorkshopWatts) * seconds;
+        decimal energy = (decimal)(f.EssentialWatts + f.FoodWatts + f.RecyclerWatts + f.WorkshopWatts + f.ResearchWatts) * seconds;
         state = state with { FoodUnits = food, WaterUnits = water, Economy = e with
         {
             PrecursorUnits = e.PrecursorUnits - produced,
