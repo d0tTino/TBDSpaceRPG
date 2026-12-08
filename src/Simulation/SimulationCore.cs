@@ -9,18 +9,23 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
 public enum CrewActivity { Routine, Maintenance, Rest, Study, Socialize }
+public enum LifeStage { Adult, Child, Retired, Deceased }
 
 public sealed record CrewMember(string Id, string Name, string Role, long BirthSecond,
     long MoraleUnits = 8640000, int RationStressPerDay = 2, int EngineeringSkill = 30, int MaintenanceShifts = 0,
     CrewPriority Priority = CrewPriority.Duty, int Fatigue = 0,
-    CrewActivity LastActivity = CrewActivity.Routine, int StudyDays = 0)
+    CrewActivity LastActivity = CrewActivity.Routine, int StudyDays = 0,
+    LifeStage LifeStage = LifeStage.Adult, string? ParentOneId = null, string? ParentTwoId = null,
+    string? MentorId = null, int MentoredDays = 0, long? DeathSecond = null, int Generation = 0)
 {
     public decimal Morale => MoraleUnits / 86400m;
+    public bool IsAlive => LifeStage != LifeStage.Deceased;
+    public long AgeYearsAt(long second) => (long)(((decimal)(DeathSecond ?? second) - BirthSecond) / SimulationCore.SecondsPerYear);
 }
 public sealed record CrewRelationship(string FirstId, string SecondId, int Trust, long SharedShifts, int Affinity = 0, long SocialDays = 0);
 public sealed record MaintenanceState(int ConditionBasisPoints, string? LeadId, string? AssistantId,
@@ -43,21 +48,22 @@ public sealed record WorldState(
     int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
     ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
     VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History,
-    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null)
+    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null)
 {
     public decimal FoodGrams => FoodUnits / 86400m;
     public decimal WaterGrams => WaterUnits / 86400m;
 }
 
-public sealed class SimulationCore
+public sealed partial class SimulationCore
 {
     public const long SecondsPerDay = 86400;
     private WorldState state;
     private readonly List<HistoryEvent> history;
     private const long MaxMorale = 100 * SecondsPerDay;
-    private long FoodRate => checked(EffectiveFoodPerPerson(state.Rates, state.Rations) * state.Crew.LongLength);
+    private long LivingPopulation => state.Crew.LongCount(c => c.IsAlive);
+    private long FoodRate => checked(EffectiveFoodPerPerson(state.Rates, state.Rations) * LivingPopulation);
     public const int DegradedThreshold = 6000;
-    private long WaterRate => checked(WaterPerPerson(state.Rates, state.Maintenance) * state.Crew.LongLength);
+    private long WaterRate => checked(WaterPerPerson(state.Rates, state.Maintenance) * LivingPopulation);
     private static long WaterPerPerson(ConsumptionRates rates, MaintenanceState? maintenance) =>
         maintenance != null && maintenance.ConditionBasisPoints < DegradedThreshold
             ? checked(rates.WaterGramsPerPersonDay + rates.WaterGramsPerPersonDay / 4)
@@ -135,13 +141,14 @@ public sealed class SimulationCore
             };
             // Work is resolved on fixed world-day boundaries, not render frames.
             bool activeMaintenance = state.Maintenance != null &&
-                state.Stage is VoyageStage.Waiting or VoyageStage.InFlight;
+                (state.LifeCycles != null || state.Stage is VoyageStage.Waiting or VoyageStage.InFlight);
+            bool daily = activeMaintenance || state.LifeCycles != null;
             long untilShift = SecondsPerDay - state.Second % SecondsPerDay;
-            long shift = activeMaintenance && state.Second <= long.MaxValue - untilShift
+            long shift = daily && state.Second <= long.MaxValue - untilShift
                 ? state.Second + untilShift : long.MaxValue;
             long wanted = Math.Min(Math.Min(targetSecond, boundary), shift) - state.Second;
             long foodRate = FoodRate, waterRate = WaterRate;
-            long available = Math.Min(state.FoodUnits / foodRate, state.WaterUnits / waterRate);
+            long available = Math.Min(Runway(state.FoodUnits, foodRate), Runway(state.WaterUnits, waterRate));
             long step = Math.Min(wanted, available);
             if (step > 0)
             {
@@ -153,8 +160,12 @@ public sealed class SimulationCore
                     Crew = AdvanceCrew(step)
                 };
             }
-            if (activeMaintenance && step == untilShift)
-                ResolveMaintenanceShift();
+            if (daily && step == untilShift)
+            {
+                if (state.LifeCycles != null) ResolveLifeTransitions();
+                if (activeMaintenance) ResolveMaintenanceShift();
+                if (state.LifeCycles != null) ResolveMentorship();
+            }
             ProcessBoundary();
             if (state.Second < targetSecond && step < wanted)
             {
@@ -173,6 +184,7 @@ public sealed class SimulationCore
     {
         return state.Crew.Select(member =>
         {
+            if (!member.IsAlive) return member;
             long units = member.MoraleUnits;
             if (state.Rations == RationPolicy.Normal)
                 units += Math.Min(seconds, MaxMorale - units);
@@ -190,8 +202,8 @@ public sealed class SimulationCore
     public void AssignMaintenance(string? leadId, string? assistantId = null)
     {
         if (leadId == null && assistantId != null ||
-            leadId != null && !state.Crew.Any(c => c.Id == leadId) ||
-            assistantId != null && (!state.Crew.Any(c => c.Id == assistantId) || leadId == assistantId))
+            leadId != null && !state.Crew.Any(c => c.Id == leadId && c.LifeStage == LifeStage.Adult) ||
+            assistantId != null && (!state.Crew.Any(c => c.Id == assistantId && c.LifeStage == LifeStage.Adult) || leadId == assistantId))
             throw new ArgumentException("Choose distinct existing crew members.");
         var current = state.Maintenance ?? new MaintenanceState(10000, null, null, Array.Empty<CrewRelationship>());
         if (state.Maintenance != null && current.Mode == CrewManagementMode.Manual &&
@@ -214,8 +226,8 @@ public sealed class SimulationCore
     public void OrderMaintenance(string? leadId, string? assistantId = null)
     {
         if (leadId == null && assistantId != null ||
-            leadId != null && !state.Crew.Any(c => c.Id == leadId) ||
-            assistantId != null && (!state.Crew.Any(c => c.Id == assistantId) || leadId == assistantId))
+            leadId != null && !state.Crew.Any(c => c.Id == leadId && c.LifeStage == LifeStage.Adult) ||
+            assistantId != null && (!state.Crew.Any(c => c.Id == assistantId && c.LifeStage == LifeStage.Adult) || leadId == assistantId))
             throw new ArgumentException("Choose distinct existing crew members.");
         var m = state.Maintenance ?? new MaintenanceState(10000, null, null, Array.Empty<CrewRelationship>());
         if (m.Mode == CrewManagementMode.CaptainOrders && m.LeadId == leadId && m.AssistantId == assistantId) return;
@@ -251,7 +263,7 @@ public sealed class SimulationCore
         };
         int Willingness(CrewMember p) =>
             WorkOutput(p, true) + Preference(p) + urgency - p.Fatigue - 15;
-        var candidates = state.Crew.Where(p => p.Fatigue < (urgency == 60 ? 95 : 75) && Willingness(p) > 0)
+        var candidates = state.Crew.Where(p => p.LifeStage == LifeStage.Adult && p.Fatigue < (urgency == 60 ? 95 : 75) && Willingness(p) > 0)
             .OrderBy(p => p.Id, StringComparer.Ordinal).ToArray();
         string? lead = null, assistant = null;
         int best = 0;
@@ -350,6 +362,12 @@ public sealed class SimulationCore
         for (int i = 0; i < crew.Length; i++)
         {
             var p = crew[i];
+            if (!p.IsAlive) continue;
+            if (p.LifeStage == LifeStage.Child)
+            {
+                crew[i] = p with { LastActivity = CrewActivity.Study, Fatigue = 0 };
+                continue;
+            }
             if (i == lead || i == assistant)
                 crew[i] = p with { Fatigue = Math.Min(100, p.Fatigue + 25), LastActivity = CrewActivity.Maintenance };
             else if (p.Fatigue >= 40 || p.Priority == CrewPriority.Rest)
@@ -401,12 +419,14 @@ public sealed class SimulationCore
         Record(HistoryKind.RationPolicyChanged, policy.ToString());
     }
 
+    private static long Runway(long inventory, long rate) => rate == 0 ? long.MaxValue : inventory / rate;
+
     public SupplyForecast Forecast()
     {
-        long foodSeconds = state.FoodUnits / FoodRate;
-        long waterSeconds = state.WaterUnits / WaterRate;
+        long foodSeconds = Runway(state.FoodUnits, FoodRate);
+        long waterSeconds = Runway(state.WaterUnits, WaterRate);
         long? remaining = state.Voyage == null ? null : Math.Max(0, state.Voyage.ArrivalSecond - state.Second);
-        ResourceShortage limiting = foodSeconds == waterSeconds
+        ResourceShortage limiting = LivingPopulation == 0 ? ResourceShortage.None : foodSeconds == waterSeconds
             ? ResourceShortage.Food | ResourceShortage.Water
             : foodSeconds < waterSeconds ? ResourceShortage.Food : ResourceShortage.Water;
         // Forecasts are approximate display values; the ledger remains integer-exact.
@@ -519,12 +539,14 @@ public sealed class SimulationCore
                 member.RationStressPerDay < 0 || member.RationStressPerDay > 100 ||
                 member.EngineeringSkill < 0 || member.EngineeringSkill > 100 || member.MaintenanceShifts < 0 ||
                 member.Fatigue < 0 || member.Fatigue > 100 || member.StudyDays < 0 ||
-                !Enum.IsDefined(member.Priority) || !Enum.IsDefined(member.LastActivity) || !ids.Add(member.Id))
+                !Enum.IsDefined(member.LifeStage) || !Enum.IsDefined(member.Priority) || !Enum.IsDefined(member.LastActivity) || !ids.Add(member.Id))
                 throw new InvalidDataException("Invalid or duplicate crew identity.");
 
+        ValidateLifeCycles(s, ids);
+        long living = s.Crew.LongCount(c => c.IsAlive);
         // Check the normal rate too, so switching policies cannot overflow.
         _ = checked(s.Rates.FoodGramsPerPersonDay * s.Crew.LongLength);
-        long f = checked(EffectiveFoodPerPerson(s.Rates, s.Rations) * s.Crew.LongLength);
+        long f = checked(EffectiveFoodPerPerson(s.Rates, s.Rations) * living);
         // Validate the maximum possible water demand before a later degradation.
         _ = checked((s.Rates.WaterGramsPerPersonDay + s.Rates.WaterGramsPerPersonDay / 4) * s.Crew.LongLength);
         var m = s.Maintenance;
@@ -532,8 +554,8 @@ public sealed class SimulationCore
         {
             if (m.ConditionBasisPoints < 0 || m.ConditionBasisPoints > 10000 ||
                 m.CompletedShifts < 0 || m.CompletedShifts > s.Second / SecondsPerDay ||
-                !Enum.IsDefined(m.Mode) || m.Relationships == null || m.LeadId != null && !ids.Contains(m.LeadId) ||
-                m.AssistantId != null && (m.LeadId == null || m.LeadId == m.AssistantId || !ids.Contains(m.AssistantId)))
+                !Enum.IsDefined(m.Mode) || m.Relationships == null || m.LeadId != null && !s.Crew.Any(c => c.Id == m.LeadId && c.LifeStage == LifeStage.Adult) ||
+                m.AssistantId != null && (m.LeadId == null || m.LeadId == m.AssistantId || !s.Crew.Any(c => c.Id == m.AssistantId && c.LifeStage == LifeStage.Adult)))
                 throw new InvalidDataException("Invalid maintenance assignment.");
             var pairs = new HashSet<(string, string)>();
             foreach (var pair in m.Relationships)
@@ -545,7 +567,7 @@ public sealed class SimulationCore
                     (pair.SharedShifts == 0 && pair.SocialDays == 0) || !pairs.Add((pair.FirstId, pair.SecondId)))
                     throw new InvalidDataException("Invalid crew relationship.");
         }
-        long w = checked(WaterPerPerson(s.Rates, m) * s.Crew.LongLength);
+        long w = checked(WaterPerPerson(s.Rates, m) * living);
         var shortage = (s.FoodUnits < f ? ResourceShortage.Food : ResourceShortage.None) |
             (s.WaterUnits < w ? ResourceShortage.Water : ResourceShortage.None);
         if (s.Blocked != ResourceShortage.None && s.Blocked != shortage)
