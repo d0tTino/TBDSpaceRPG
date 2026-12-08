@@ -1,0 +1,275 @@
+using System;
+using System.Linq;
+using System.IO;
+using System.Collections.Generic;
+
+namespace SpaceRpg.Simulation;
+
+public enum FreightStage { Docked, Waiting, InFlight, Unloading }
+public sealed record FreightTrip(string Origin, string Destination, Cargo Cargo, long InitialGrams,
+    long BookedSecond, long DepartureSecond, long ArrivalSecond, long DepartureFuelGrams,
+    long ArrivalFuelGrams, long PaidCredits, long InitialFuelGrams);
+public sealed record FreightVessel(string Id, string OwnerPort, string PortId, long BuiltSecond,
+    FreightStage Stage = FreightStage.Docked, FreightTrip? Trip = null, long CargoGrams = 0,
+    long FuelGrams = 0, long CompletedTrips = 0);
+public sealed record FreightPlan(long DepartureSecond, long ArrivalSecond, long DepartureFuelGrams,
+    long ArrivalFuelGrams, long FuelGrams, double DeltaV);
+
+public sealed partial class SimulationCore
+{
+    public const long FreightDryGrams = 5000000;
+    public const long FreightCapacityGrams = 5000000;
+    public const long FreightFuelCapacityGrams = 10000000;
+    public const long FreightBuildMaterialGrams = 5000000;
+    public const long FreightBuildPartsGrams = 500000;
+    public const double FreightIsp = 3000;
+
+    public void EnableFreight()
+    {
+        var c = state.Campaign ?? throw new InvalidOperationException("No campaign.");
+        if (c.Freight != null) throw new InvalidOperationException("Freight is already enabled.");
+        state = state with { Campaign = c with { Freight = Array.Empty<FreightVessel>() } };
+        Record(HistoryKind.FreightEnabled, "Independent freight construction and trade enabled.");
+    }
+
+    // Same circular prograde Hohmann equations, phase convention, second
+    // rounding and sequential rocket-equation burns as the player adapter.
+    // Solve minimum loaded fuel iteratively, including fuel's own mass.
+    public static FreightPlan PlanFreight(Settlement origin, Settlement destination, long epoch, long payload)
+    {
+        if (origin.Id == destination.Id || origin.RadiusKm == destination.RadiusKm ||
+            payload < 0 || payload > FreightCapacityGrams || epoch < 0)
+            throw new ArgumentException("Invalid freight route or payload.");
+        const double tau = 2 * Math.PI;
+        double Wrap(double a) { double r = a % tau; return r < 0 ? r + tau : r; }
+        double r1 = origin.RadiusKm, r2 = destination.RadiusKm;
+        double n1 = Math.Sqrt(SolarMu / r1) / r1, n2 = Math.Sqrt(SolarMu / r2) / r2;
+        double axis = r1 * 0.5 + r2 * 0.5;
+        double flight = Math.PI / (Math.Sqrt(SolarMu / axis) / axis);
+        double phase = Wrap(Math.PI - n2 * flight);
+        double a1 = Wrap(origin.EpochAngle + n1 * (epoch % (tau / n1)));
+        double a2 = Wrap(destination.EpochAngle + n2 * (epoch % (tau / n2)));
+        double travel = Wrap(Math.Sign(n2 - n1) * (phase - Wrap(a2 - a1)));
+        double wait = Math.Min(travel, tau - travel) < 1e-12 ? 0 : travel / Math.Abs(n2 - n1);
+        double dv1 = Math.Sqrt(SolarMu / r1) * (Math.Sqrt(r2 / axis) - 1);
+        double dv2 = Math.Sqrt(SolarMu / r2) * (1 - Math.Sqrt(r1 / axis));
+        long Burn(long mass, double dv) => checked((long)Math.Ceiling(mass *
+            (1 - Math.Exp(-Math.Abs(dv) * 1000 / (9.80665 * FreightIsp)))));
+        long fuel = 0, first = 0, second = 0;
+        for (int i = 0; i < 128; i++)
+        {
+            long wet = FreightDryGrams + payload + fuel;
+            first = Burn(wet, dv1);
+            second = Burn(wet - first, dv2);
+            long required = checked(first + second);
+            if (required == fuel)
+            {
+                long departure = checked(epoch + (long)Math.Ceiling(wait));
+                return new FreightPlan(departure, checked(departure + (long)Math.Ceiling(flight)), first, second,
+                    fuel, Math.Abs(dv1) + Math.Abs(dv2));
+            }
+            if (required > FreightFuelCapacityGrams || required < fuel)
+                throw new InvalidOperationException("Route exceeds freighter fuel capacity.");
+            fuel = required;
+        }
+        throw new InvalidOperationException("Freight fuel calculation did not converge.");
+    }
+
+    private static long IncomingFreight(CampaignState c, string portId, Cargo cargo) =>
+        (c.Freight ?? Array.Empty<FreightVessel>()).Where(v => v.Trip?.Destination == portId &&
+            v.Trip.Cargo == cargo).Sum(v => v.CargoGrams);
+
+    private void ResolveFreightDaily()
+    {
+        var c = state.Campaign!;
+        if (c.Freight == null) return;
+        var ports = c.Settlements.ToArray();
+        var fleet = c.Freight.ToList();
+        // One locally constructed vessel per settlement. Construction uses
+        // finite stock in addition to protected quarter-target reserves.
+        for (int i = 0; i < ports.Length; i++)
+        {
+            var p = ports[i];
+            if (p.Industry is not { } industry || fleet.Any(v => v.OwnerPort == p.Id) ||
+                p.Stock.Material - FreightBuildMaterialGrams < industry.TargetStock.Material / 4 ||
+                p.Stock.Parts - FreightBuildPartsGrams < industry.TargetStock.Parts / 4 ||
+                p.Governance is { ConfidenceEmergency: true } || (industry.ShortageMask & 3) != 0) continue;
+            var vessel = new FreightVessel("freight-" + p.Id, p.Id, p.Id, state.Second);
+            fleet.Add(vessel);
+            ports[i] = p with { Stock = p.Stock with { Material = p.Stock.Material - FreightBuildMaterialGrams,
+                Parts = p.Stock.Parts - FreightBuildPartsGrams } };
+            Record(HistoryKind.FreighterBuilt, $"{vessel.Id}: built at {p.Id}");
+        }
+        for (int i = 0; i < fleet.Count; i++)
+        {
+            var v = fleet[i];
+            if (v.Stage == FreightStage.Unloading)
+            {
+                int di = Array.FindIndex(ports, p => p.Id == v.PortId);
+                var dest = ports[di];
+                var cargo = v.Trip!.Cargo;
+                long room = dest.Industry!.Capacity.Get(cargo) - dest.Stock.Get(cargo);
+                long unload = Math.Min(room, v.CargoGrams);
+                if (unload > 0)
+                {
+                    ports[di] = Reprice(dest with { Stock = dest.Stock.Set(cargo, dest.Stock.Get(cargo) + unload) });
+                    v = v with { CargoGrams = v.CargoGrams - unload };
+                }
+                if (v.CargoGrams == 0)
+                {
+                    Record(HistoryKind.FreightDelivered, $"{v.Id}: {v.Trip.InitialGrams / 1000} kg {cargo} delivered to {v.PortId}");
+                    v = v with { Stage = FreightStage.Docked, Trip = null, CompletedTrips = v.CompletedTrips + 1 };
+                }
+                fleet[i] = v;
+                if (v.Stage != FreightStage.Docked) continue;
+            }
+            if (v.Stage != FreightStage.Docked) continue;
+            int oi = Array.FindIndex(ports, p => p.Id == v.PortId);
+            var origin = ports[oi];
+            if (origin.Industry is not { } source || origin.Governance is { ConfidenceEmergency: true }) continue;
+            // Stable order, essential cargo first. Respect outstanding player
+            // commitments and all other freight already booked for a destination.
+            bool booked = false;
+            foreach (var cargo in new[] { Cargo.Water, Cargo.Food, Cargo.Parts, Cargo.Material, Cargo.Precursors, Cargo.Propellant })
+            {
+                foreach (var dest in ports.OrderBy(p => p.Id, StringComparer.Ordinal).ToArray())
+                {
+                    if (dest.Id == origin.Id || dest.Industry is not { } target) continue;
+                    if ((c.Relations ?? Array.Empty<DiplomaticRelation>()).Any(r =>
+                        RelationStatus(r.Standing) == DiplomaticStatus.Strained &&
+                        ((r.FirstPortId == origin.Id && r.SecondPortId == dest.Id) ||
+                         (r.SecondPortId == origin.Id && r.FirstPortId == dest.Id)))) continue;
+                    if ((c.Contracts ?? Array.Empty<DeliveryContract>()).Any(x => x.Status == ContractStatus.Accepted &&
+                        x.PortId == dest.Id && x.Cargo == cargo)) continue;
+                    long incoming = fleet.Where(x => x.Trip?.Destination == dest.Id && x.Trip.Cargo == cargo).Sum(x => x.CargoGrams);
+                    long effective = dest.Stock.Get(cargo) + incoming;
+                    if (effective >= target.TargetStock.Get(cargo) / 2) continue;
+                    long surplus = origin.Stock.Get(cargo) - source.TargetStock.Get(cargo);
+                    long grams = Math.Min(FreightCapacityGrams, Math.Min(surplus, target.TargetStock.Get(cargo) - effective));
+                    grams = grams / 1000 * 1000;
+                    if (grams < 100000) continue;
+                    FreightPlan plan;
+                    try { plan = PlanFreight(origin, dest, state.Second, grams); }
+                    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException) { continue; }
+                    long fuelDebit = plan.FuelGrams + (cargo == Cargo.Propellant ? grams : 0);
+                    if (origin.Stock.Propellant - fuelDebit < source.TargetStock.Propellant / 4) continue;
+                    long price = checked(grams / 1000 * origin.CreditsPerKg.Get(cargo));
+                    // Shipping is prepaid by the destination; source pays fuel
+                    // in kind. Do not exceed treasury headroom including escrow.
+                    decimal reserved = (c.Contracts ?? Array.Empty<DeliveryContract>()).Where(x =>
+                        x.Status == ContractStatus.Accepted && x.PortId == origin.Id).Sum(x => (decimal)x.RewardCredits);
+                    if (dest.Credits < price || origin.Credits + reserved + price > long.MaxValue) continue;
+                    int di = Array.FindIndex(ports, p => p.Id == dest.Id);
+                    var stock = origin.Stock.Set(cargo, origin.Stock.Get(cargo) - grams);
+                    stock = stock with { Propellant = stock.Propellant - plan.FuelGrams };
+                    ports[oi] = Reprice(origin with { Stock = stock, Credits = origin.Credits + price });
+                    ports[di] = dest with { Credits = dest.Credits - price };
+                    var trip = new FreightTrip(origin.Id, dest.Id, cargo, grams, state.Second,
+                        plan.DepartureSecond, plan.ArrivalSecond, plan.DepartureFuelGrams,
+                        plan.ArrivalFuelGrams, price, plan.FuelGrams);
+                    fleet[i] = v with { Stage = FreightStage.Waiting, Trip = trip, CargoGrams = grams, FuelGrams = plan.FuelGrams };
+                    Record(HistoryKind.FreightBooked, $"{v.Id}: {grams / 1000} kg {cargo}, {origin.Id} -> {dest.Id}, prepaid {price} credits");
+                    booked = true;
+                    break;
+                }
+                if (booked) break;
+            }
+        }
+        state = state with { Campaign = c with { Settlements = ports, Freight = fleet.ToArray() } };
+    }
+
+    private long NextFreightBoundary(long fallback)
+    {
+        foreach (var v in state.Campaign?.Freight ?? Array.Empty<FreightVessel>())
+        {
+            long next = v.Stage == FreightStage.Waiting ? v.Trip!.DepartureSecond :
+                v.Stage == FreightStage.InFlight ? v.Trip!.ArrivalSecond : fallback;
+            fallback = Math.Min(fallback, next);
+        }
+        return fallback;
+    }
+
+    private void ProcessFreightBoundaries()
+    {
+        if (state.Campaign is not { Freight: not null } c) return;
+        var fleet = c.Freight.ToArray();
+        var ports = c.Settlements.ToArray();
+        bool changed = false;
+        for (int i = 0; i < fleet.Length; i++)
+        {
+            var v = fleet[i];
+            if (v.Stage == FreightStage.Waiting && v.Trip!.DepartureSecond == state.Second)
+            {
+                v = v with { Stage = FreightStage.InFlight, FuelGrams = v.FuelGrams - v.Trip.DepartureFuelGrams };
+                Record(HistoryKind.FreightDeparted, v.Id);
+                changed = true;
+            }
+            if (v.Stage == FreightStage.InFlight && v.Trip!.ArrivalSecond == state.Second)
+            {
+                var trip = v.Trip;
+                v = v with { Stage = FreightStage.Unloading, PortId = trip.Destination,
+                    FuelGrams = v.FuelGrams - trip.ArrivalFuelGrams };
+                Record(HistoryKind.FreightArrived, $"{v.Id}: {trip.Destination}");
+                int di = Array.FindIndex(ports, p => p.Id == trip.Destination);
+                var dest = ports[di];
+                long unload = Math.Min(v.CargoGrams, dest.Industry!.Capacity.Get(trip.Cargo) - dest.Stock.Get(trip.Cargo));
+                ports[di] = Reprice(dest with { Stock = dest.Stock.Set(trip.Cargo, dest.Stock.Get(trip.Cargo) + unload) });
+                v = v with { CargoGrams = v.CargoGrams - unload };
+                if (v.CargoGrams == 0)
+                {
+                    Record(HistoryKind.FreightDelivered, $"{v.Id}: {trip.InitialGrams / 1000} kg {trip.Cargo} delivered to {v.PortId}");
+                    v = v with { Stage = FreightStage.Docked, Trip = null, CompletedTrips = v.CompletedTrips + 1 };
+                }
+                changed = true;
+            }
+            fleet[i] = v;
+        }
+        if (changed) state = state with { Campaign = c with { Settlements = ports, Freight = fleet } };
+    }
+
+    private static void ValidateFreight(WorldState s)
+    {
+        var c = s.Campaign!;
+        if (c.Freight == null) return;
+        var owners = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var v in c.Freight)
+        {
+            if (v == null || !owners.Add(v.OwnerPort) || v.Id != "freight-" + v.OwnerPort ||
+                !c.Settlements.Any(p => p.Id == v.OwnerPort && p.Industry != null) ||
+                !c.Settlements.Any(p => p.Id == v.PortId && p.Industry != null) ||
+                !Enum.IsDefined(v.Stage) || v.BuiltSecond < 0 || v.BuiltSecond > s.Second ||
+                v.BuiltSecond % SecondsPerDay != 0 || v.CompletedTrips < 0 ||
+                v.CargoGrams < 0 || v.CargoGrams > FreightCapacityGrams || v.FuelGrams < 0 ||
+                v.FuelGrams > FreightFuelCapacityGrams)
+                throw new InvalidDataException("Invalid freight vessel.");
+            if (v.Stage == FreightStage.Docked)
+            {
+                if (v.Trip != null || v.CargoGrams != 0 || v.FuelGrams != 0)
+                    throw new InvalidDataException("Invalid docked freighter.");
+                continue;
+            }
+            var t = v.Trip ?? throw new InvalidDataException("Missing freight trip.");
+            var origin = c.Settlements.SingleOrDefault(p => p.Id == t.Origin);
+            var dest = c.Settlements.SingleOrDefault(p => p.Id == t.Destination);
+            if (origin?.Industry == null || dest?.Industry == null || origin.Id == dest.Id ||
+                !Enum.IsDefined(t.Cargo) || t.InitialGrams < 100000 || t.InitialGrams > FreightCapacityGrams ||
+                t.InitialGrams % 1000 != 0 || t.BookedSecond < v.BuiltSecond || t.BookedSecond > s.Second ||
+                t.BookedSecond % SecondsPerDay != 0 || t.PaidCredits <= 0 || v.CargoGrams <= 0 ||
+                v.CargoGrams > t.InitialGrams) throw new InvalidDataException("Invalid freight booking.");
+            FreightPlan plan;
+            try { plan = PlanFreight(origin, dest, t.BookedSecond, t.InitialGrams); }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
+            { throw new InvalidDataException("Invalid freight orbit.", ex); }
+            if (t.DepartureSecond != plan.DepartureSecond || t.ArrivalSecond != plan.ArrivalSecond ||
+                t.DepartureFuelGrams != plan.DepartureFuelGrams || t.ArrivalFuelGrams != plan.ArrivalFuelGrams ||
+                t.InitialFuelGrams != plan.FuelGrams ||
+                (v.Stage == FreightStage.Waiting && (v.PortId != t.Origin || s.Second >= t.DepartureSecond ||
+                    v.CargoGrams != t.InitialGrams || v.FuelGrams != plan.FuelGrams)) ||
+                (v.Stage == FreightStage.InFlight && (v.PortId != t.Origin || s.Second < t.DepartureSecond ||
+                    s.Second >= t.ArrivalSecond || v.CargoGrams != t.InitialGrams || v.FuelGrams != plan.ArrivalFuelGrams)) ||
+                (v.Stage == FreightStage.Unloading && (v.PortId != t.Destination || s.Second < t.ArrivalSecond ||
+                    v.FuelGrams != 0)))
+                throw new InvalidDataException("Freight state disagrees with orbital schedule.");
+        }
+    }
+}
