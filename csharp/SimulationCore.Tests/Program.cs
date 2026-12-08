@@ -1459,4 +1459,76 @@ var invalidPopulation = foundedWorld.Campaign!.Settlements.ToArray();
 invalidPopulation[2] = invalidPopulation[2] with { Industry = invalidPopulation[2].Industry! with { Population = 5 } };
 Reject<InvalidDataException>(() => SimulationCore.Restore(foundedWorld with { Campaign = foundedWorld.Campaign with {
     Settlements = invalidPopulation } }), "founded population cannot exceed transferred founders in this model");
+// Demographic cohorts change real labor, demand and technology capacity.
+var demoMarket = FrontierMarkets();
+demoMarket.EnableSettlementDemographics("earth", 32, new[] {
+    new PopulationCohort(10, 4), new PopulationCohort(25, 20, 4),
+    new PopulationCohort(64, 4, 2), new PopulationCohort(84, 2) });
+demoMarket.EnableSettlementDemographics("mars", 10, new[] { new PopulationCohort(25, 10, 2) });
+var demoInitial = demoMarket.Snapshot();
+Check(SimulationCore.WorkingPopulation(demoInitial.Campaign!.Settlements[0]) == 24 &&
+    SimulationCore.SkilledPopulation(demoInitial.Campaign.Settlements[0]) == 6, "adult and skilled cohort counts");
+var demoClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(demoMarket))!);
+demoMarket.AdvanceTo(120 * Day);
+for (long t = 21 * Day + 17; t < 120 * Day; t += 21 * Day + 17) demoClone.AdvanceTo(t);
+demoClone.AdvanceTo(120 * Day);
+Check(Canonical(demoMarket) == Canonical(demoClone), "cohort settlement partition invariant");
+var cohortBooking = demoMarket.Snapshot();
+var cohortExpedition = cohortBooking.Campaign!.Frontier!.Expedition!;
+Check(cohortExpedition.Migrants!.Sum(x => x.Count) == 4 && cohortExpedition.Migrants.Sum(x => x.Skilled) == 1, "frontier moves real skilled founders");
+var sourceDemo = cohortBooking.Campaign.Settlements[0].Demographics!;
+Check(sourceDemo.Emigrants == 4 && sourceDemo.Cohorts.Sum(x => x.Count) == 26 && sourceDemo.Cohorts.Sum(x => x.Skilled) == 5, "source loses actual people and skills");
+demoMarket.AdvanceTo(cohortExpedition.ArrivalSecond);
+var cohortColony = demoMarket.Snapshot().Campaign!.Settlements.Single(p => p.Id == "ceres");
+Check(cohortColony.Demographics!.Cohorts.SequenceEqual(cohortExpedition.Migrants) &&
+    cohortColony.Demographics.HousingCapacity == 12, "founders arrive with original age and skill distribution");
+Check(Canonical(demoMarket) == Canonical(SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(demoMarket))!)), "demographic frontier reload");
+var growthState = FrontierMarkets().Snapshot();
+var growth = SimulationCore.Restore(growthState with { Campaign = growthState.Campaign! with { Frontier = null, Freight = null, Enterprises = null } });
+growth.EnableSettlementDemographics("earth", 31, new[] { new PopulationCohort(25, 26, 4),
+    new PopulationCohort(64, 2, 1), new PopulationCohort(84, 2) });
+growth.AdvanceTo(Year);
+var firstReview = growth.Snapshot().Campaign!.Settlements[0];
+Check(firstReview.Demographics!.Deaths == 2 && firstReview.Demographics.Births == 1 && firstReview.Industry!.Population == 29,
+    "annual births and age-limit mortality");
+Check(SimulationCore.WorkingPopulation(firstReview) == 26 && SimulationCore.SkilledPopulation(firstReview) == 5, "retirement and finite training change skilled workforce");
+growth.AdvanceTo(5 * Year);
+var laterReview = growth.Snapshot().Campaign!.Settlements[0];
+Check(laterReview.Industry!.Population <= laterReview.Demographics!.HousingCapacity &&
+    laterReview.Industry.Population == laterReview.Demographics.InitialPopulation + laterReview.Demographics.Births - laterReview.Demographics.Deaths,
+    "housing and demographic accounting over five years");
+var agingState = ResearchPorts().Snapshot();
+agingState.Campaign!.Settlements[0] = agingState.Campaign.Settlements[0] with {
+    Stock = new CargoStock(30000000, 60000000, 200000000, 50000000, 40000000, 3000000) };
+var agingPort = SimulationCore.Restore(agingState);
+agingPort.EnableSettlementDemographics("earth", 10, new[] { new PopulationCohort(64, 10, 1) });
+agingPort.AdvanceTo(92 * Day);
+Check(SimulationCore.StationTechnologyOperational(agingPort.Snapshot().Campaign!.Settlements[0], Technology.AdvancedRecycling), "qualified settlement deploys technology");
+agingPort.AdvanceTo(Year);
+var retiredPort = agingPort.Snapshot().Campaign!.Settlements[0];
+Check(SimulationCore.WorkingPopulation(retiredPort) == 0 && !SimulationCore.StationTechnologyOperational(retiredPort, Technology.AdvancedRecycling) &&
+    retiredPort.Research!.Knowledge[1].KnownSecond != null, "retirement suspends technology without erasing knowledge");
+var beforeIdleParts = retiredPort.Stock.Parts;
+agingPort.AdvanceTo(Year + Day);
+Check(agingPort.Snapshot().Campaign!.Settlements[0].Stock.Parts == beforeIdleParts, "no phantom production without workers");
+var extinctState = ResearchPorts().Snapshot();
+extinctState.Campaign!.Settlements[1] = extinctState.Campaign.Settlements[1] with {
+    Stock = new CargoStock(0, 0, 0, 0, 0, 0),
+    Industry = extinctState.Campaign.Settlements[1].Industry! with { ProductionPerDay = new CargoStock(0, 0, 0, 0, 0, 0) } };
+var extinct = SimulationCore.Restore(extinctState);
+extinct.EnableSettlementGovernance("mars", CivicCharter.CooperativeCouncil);
+extinct.EnableSettlementDemographics("mars", 10, new[] { new PopulationCohort(84, 10) });
+extinct.AdvanceTo(Year);
+var abandoned = extinct.Snapshot().Campaign!.Settlements[1];
+Check(abandoned.Industry!.Population == 0 && abandoned.Demographics!.Deaths == 10, "essential deprivation and age can depopulate settlement");
+Check(!extinct.DeliveryOffers().Any(o => o.PortId == "mars"), "abandoned settlement issues no new delivery offers");
+Check(extinct.GetNarrativeArcs().Single(a => a.Id == "population:mars").Status == NarrativeArcStatus.Failed &&
+    extinct.GetDirectorBrief().Encounters.Any(e => e.Id == "population:mars"), "abandonment persists in archive and Director");
+var extinctClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(extinct))!);
+extinctClone.AdvanceTo(Year + 30 * Day);
+Check(extinctClone.Snapshot().History.Count(h => h.Kind == HistoryKind.SettlementDepopulated) == 1, "extinct port persists without duplicate deaths");
+var forgedDemo = demoMarket.Snapshot();
+forgedDemo.Campaign!.Settlements[0].Demographics!.Cohorts[0] = new PopulationCohort(10, 999);
+Reject<InvalidDataException>(() => SimulationCore.Restore(forgedDemo), "corrupt population counts rejected");
+Check(demoMarket.Snapshot().Campaign!.Settlements[0].Demographics!.Cohorts[0].Count != 999, "demographic snapshot isolated");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
