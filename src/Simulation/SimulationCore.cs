@@ -212,6 +212,7 @@ public sealed partial class SimulationCore
             return;
         state = state with { Maintenance = current with { LeadId = leadId, AssistantId = assistantId,
             Mode = CrewManagementMode.Manual } };
+        if (state.Economy != null) RecheckEconomyShortage();
         Record(HistoryKind.MaintenanceAssigned, $"lead={leadId ?? "none"};assistant={assistantId ?? "none"}");
     }
 
@@ -221,6 +222,7 @@ public sealed partial class SimulationCore
         if (m.Mode == CrewManagementMode.Autonomous) return;
         state = state with { Maintenance = m with { Mode = CrewManagementMode.Autonomous,
             LeadId = null, AssistantId = null } };
+        if (state.Economy != null) RecheckEconomyShortage();
         Record(HistoryKind.CrewManagementChanged, "Autonomous crew decisions");
     }
 
@@ -234,6 +236,7 @@ public sealed partial class SimulationCore
         if (m.Mode == CrewManagementMode.CaptainOrders && m.LeadId == leadId && m.AssistantId == assistantId) return;
         state = state with { Maintenance = m with { Mode = CrewManagementMode.CaptainOrders,
             LeadId = leadId, AssistantId = assistantId } };
+        if (state.Economy != null) RecheckEconomyShortage();
         Record(HistoryKind.CrewManagementChanged, $"Captain orders: lead={leadId ?? "none"};assistant={assistantId ?? "none"}");
     }
 
@@ -319,7 +322,7 @@ public sealed partial class SimulationCore
         int repair = lead < 0 ? 0 : WorkOutput(crew[lead], managed);
         if (assistant >= 0) repair += WorkOutput(crew[assistant], managed) / 2 + trust / 5;
         repair = Math.Max(0, repair);
-        if (state.Economy != null) repair = FundMaintenance(repair);
+        if (state.Economy != null) repair = FundMaintenance(Math.Min(repair, 10000 - m.ConditionBasisPoints + 45));
         const int wear = 45;
         int condition = Math.Clamp(m.ConditionBasisPoints - wear + repair, 0, 10000);
         void Train(int index)
