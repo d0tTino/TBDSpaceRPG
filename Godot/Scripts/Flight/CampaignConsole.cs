@@ -314,6 +314,13 @@ public partial class CampaignConsole : Control
             if (p.Demographics is { } demo)
                 civic += $"\nDemographics: housing {i.Population}/{demo.HousingCapacity} | Working adults {SimulationCore.WorkingPopulation(p)} | Skilled {SimulationCore.SkilledPopulation(p)} | Births {demo.Births} | Deaths {demo.Deaths} | Emigrants {demo.Emigrants}" +
                     $" | Age cohorts: {string.Join(", ", demo.Cohorts.Select(x => $"{x.Age}: {x.Count}"))}";
+            if (p.Works is { } works)
+            {
+                civic += $"\nPublic works: {works.Projects.Count(x => x.CompletedSecond != null)} completed | Training seats/year {SimulationCore.AnnualTrainingCapacity(p)}";
+                foreach (var project in works.Projects.TakeLast(4))
+                    civic += $" | {project.Kind}: {project.DaysWorked}/{SimulationCore.PublicWorkSpecification(project.Kind).Days} days" +
+                        (project.CompletedSecond != null ? " (complete)" : SimulationCore.ConstructionWorkers(p) == 0 ? " (stalled)" : " (building)");
+            }
             if (p.Research is { } research)
                 civic += "\nTechnology: " + string.Join(" | ", research.Knowledge.Select(k =>
                     $"{k.Technology}: {(k.InstalledSecond != null ? "Installed" : k.KnownSecond != null ? "Known" : k.ResearchDays + "/" + SimulationCore.ResearchSpecification(k.Technology).RequiredDays * research.ResearchScale + " days")}"));
