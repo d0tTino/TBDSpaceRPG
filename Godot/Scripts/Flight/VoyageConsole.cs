@@ -12,6 +12,8 @@ public partial class VoyageConsole : Control
     private SpinBox phase = null!, food = null!, water = null!, fuel = null!, mass = null!, isp = null!;
     private Label status = null!, history = null!, error = null!, crewStatus = null!, forecast = null!;
     private VoyagePlot plot = null!;
+    private OptionButton maintenanceLead = null!, maintenanceAssistant = null!;
+    private Label maintenanceStatus = null!;
     private string SavePath => ProjectSettings.GlobalizePath("user://voyage-save.json");
 
     public override void _Ready()
@@ -41,6 +43,18 @@ public partial class VoyageConsole : Control
         content.AddChild(rationControls);
         AddButton(rationControls, "Normal food rations", () => Require().Core.SetRations(RationPolicy.Normal));
         AddButton(rationControls, "Reduced food rations", () => Require().Core.SetRations(RationPolicy.Reduced));
+        content.AddChild(new Label { Text = "WATER RECYCLER / MAINTENANCE TEAM" });
+        var assignment = new HBoxContainer();
+        content.AddChild(assignment);
+        assignment.AddChild(new Label { Text = "Lead" });
+        maintenanceLead = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        assignment.AddChild(maintenanceLead);
+        assignment.AddChild(new Label { Text = "Assistant" });
+        maintenanceAssistant = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        assignment.AddChild(maintenanceAssistant);
+        AddButton(content, "Apply maintenance assignment", ApplyMaintenance);
+        maintenanceStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        content.AddChild(maintenanceStatus);
         var saves = new HBoxContainer();
         content.AddChild(saves);
         AddButton(saves, "Save voyage", () => Require().Core.Save(SavePath));
@@ -101,6 +115,22 @@ public partial class VoyageConsole : Control
             AdvanceMilestone();
             if (Require().Core.Snapshot().Stage != VoyageStage.Arrived)
                 throw new InvalidOperationException("Rationed voyage did not arrive.");
+            // Third expedition: deliberately neglect the recycler, then repair it.
+            food.Value = 4;
+            Start();
+            Require().Core.AssignMaintenance(null);
+            Advance(30);
+            Advance(30);
+            Advance(30);
+            var neglected = Require().Core.Snapshot();
+            if (neglected.Maintenance!.ConditionBasisPoints >= SimulationCore.DegradedThreshold)
+                throw new InvalidOperationException("Expected recycler degradation.");
+            Require().Core.AssignMaintenance("02", "05");
+            Advance(30);
+            var repaired = Require().Core.Snapshot();
+            if (repaired.Maintenance!.ConditionBasisPoints < SimulationCore.DegradedThreshold ||
+                repaired.Maintenance.Relationships.Single().SharedShifts != 30)
+                throw new InvalidOperationException("Expected maintenance recovery and shared experience.");
             Refresh();
             GD.Print("VOYAGE_SMOKE_PASSED");
             GetTree().Quit(0);
@@ -154,18 +184,61 @@ public partial class VoyageConsole : Control
         const long year = 365 * SimulationCore.SecondsPerDay;
         var crew = new[]
         {
-            new CrewMember("01", "Ada", "Captain", -38 * year, RationStressPerDay: 1),
-            new CrewMember("02", "Morgan", "Engineer", -30 * year),
-            new CrewMember("03", "Ilya", "Pilot", -29 * year),
-            new CrewMember("04", "Rhea", "Medic", -33 * year, RationStressPerDay: 3),
-            new CrewMember("05", "Sana", "Scientist", -27 * year),
-            new CrewMember("06", "Eli", "Communications", -26 * year)
+            new CrewMember("01", "Ada", "Captain", -38 * year, RationStressPerDay: 1, EngineeringSkill: 25),
+            new CrewMember("02", "Morgan", "Engineer", -30 * year, EngineeringSkill: 85),
+            new CrewMember("03", "Ilya", "Pilot", -29 * year, EngineeringSkill: 20),
+            new CrewMember("04", "Rhea", "Medic", -33 * year, RationStressPerDay: 3, EngineeringSkill: 15),
+            new CrewMember("05", "Sana", "Scientist", -27 * year, EngineeringSkill: 55),
+            new CrewMember("06", "Eli", "Communications", -26 * year, EngineeringSkill: 10)
         };
         var next = new MissionSimulation(SimulationCore.Create(crew,
             new ConsumptionRates(1800, 3000), Grams(food.Value), Grams(water.Value), Grams(fuel.Value)));
         next.Schedule("Mars", new TransferParameters(Au, 1.523679 * Au, 132712440018, 0,
             phase.Value * Math.PI / 180, Grams(mass.Value), isp.Value));
+        next.Core.AssignMaintenance("02", "05");
         simulation = next;
+    }
+
+    private void ApplyMaintenance()
+    {
+        var core = Require().Core;
+        var crew = core.Snapshot().Crew;
+        string? Selected(OptionButton choice) =>
+            choice.Selected > 0 && choice.Selected <= crew.Length ? crew[choice.Selected - 1].Id : null;
+        core.AssignMaintenance(Selected(maintenanceLead), Selected(maintenanceAssistant));
+    }
+
+    private void RefreshMaintenance(WorldState s)
+    {
+        var m = s.Maintenance;
+        void Populate(OptionButton choice, string? current)
+        {
+            choice.Clear();
+            choice.AddItem("Unassigned");
+            int selected = 0;
+            for (int i = 0; i < s.Crew.Length; i++)
+            {
+                var person = s.Crew[i];
+                choice.AddItem($"{person.Name} ({person.EngineeringSkill})");
+                if (person.Id == current) selected = i + 1;
+            }
+            choice.Select(selected);
+        }
+        Populate(maintenanceLead, m?.LeadId);
+        Populate(maintenanceAssistant, m?.AssistantId);
+        if (m == null)
+        {
+            maintenanceStatus.Text = "No maintenance program assigned.";
+            return;
+        }
+        string recycler = m.ConditionBasisPoints < SimulationCore.DegradedThreshold
+            ? "Degraded: +25% water consumption" : "Operational";
+        string Name(string id) => s.Crew.First(c => c.Id == id).Name;
+        maintenanceStatus.Text = FormattableString.Invariant(
+            $"Recycler condition: {m.ConditionBasisPoints / 100.0:F1}% | {recycler} | Shifts: {m.CompletedShifts}");
+        if (m.Relationships.Length > 0)
+            maintenanceStatus.Text += "\nWORKING RELATIONSHIPS\n" + string.Join("\n", m.Relationships.Select(pair =>
+                $"{Name(pair.FirstId)} / {Name(pair.SecondId)}: trust {pair.Trust:+0;-0;0}, {pair.SharedShifts} shared shifts"));
     }
 
     private void Advance(int days)
@@ -200,9 +273,10 @@ public partial class VoyageConsole : Control
             $"Day {s.Second / 86400.0:F2} | {s.Stage} | Shortage: {s.Blocked}\nDeparture day {v.DepartureSecond / 86400.0:F2} | Arrival day {v.ArrivalSecond / 86400.0:F2}\nFood {s.FoodGrams / 1000000m:F3} t | Water {s.WaterGrams / 1000000m:F3} t | Fuel {s.FuelGrams / 1000000.0:F3} t\nCrew: {s.Crew.Length} | Departure burn {v.DepartureFuelGrams / 1000000.0:F3} t | Arrival burn {v.ArrivalFuelGrams / 1000000.0:F3} t");
         var projection = simulation.Core.Forecast();
         forecast.Text = FormattableString.Invariant(
-            $"Rations: {s.Rations} | Supply runway: {projection.SecondsUntilShortage / 86400.0:F1} days ({projection.LimitingSupply})\nProjected arrival balance: food {projection.FoodBalanceAtArrivalGrams / 1000000:F3} t; water {projection.WaterBalanceAtArrivalGrams / 1000000:F3} t");
+            $"Rations: {s.Rations} | Supply runway: {projection.SecondsUntilShortage / 86400.0:F1} days ({projection.LimitingSupply})\nProjected arrival balance (current rates): food {projection.FoodBalanceAtArrivalGrams / 1000000:F3} t; water {projection.WaterBalanceAtArrivalGrams / 1000000:F3} t");
         crewStatus.Text = "CREW CONDITION / MORALE\n" + string.Join("\n", s.Crew.Select(member =>
-            FormattableString.Invariant($"{member.Name} | {member.Role} | {member.Morale:F1}/100")));
+            FormattableString.Invariant($"{member.Name} | {member.Role} | {member.Morale:F1}/100 morale | engineering {member.EngineeringSkill}/100 | {member.MaintenanceShifts} shifts")));
+        RefreshMaintenance(s);
         plot.UpdateVoyage(simulation);
         history.Text = "MISSION HISTORY\n" + string.Join("\n", s.History.TakeLast(12)
             .Select(e => FormattableString.Invariant($"Day {e.Second / 86400.0:F2}  {e.Kind}: {e.Detail}")));
