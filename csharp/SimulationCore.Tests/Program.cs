@@ -866,4 +866,79 @@ growingGroup.SetRations(RationPolicy.Normal);
 growingGroup.AdvanceTo(19 * Day);
 Check(growingGroup.Snapshot().Associations!.Single().Petition == PetitionStatus.Fulfilled &&
     growingGroup.Snapshot().Associations!.Single().Participants.Length == 3, "group retains next generation membership after resolution");
+// Constitutional rights are binding, earned by adult referenda, and survive their sponsors.
+var charter = Collective();
+charter.EnableShipConstitution();
+charter.SetRations(RationPolicy.Reduced);
+charter.AdvanceTo(7 * Day);
+var rationBallot = charter.Snapshot().Constitution!.Ballots!.Single();
+Check(rationBallot.Amendment == CharterAmendment.RationSafeguard && rationBallot.Status == BallotStatus.Open, "organized ration concern sponsors constitutional ballot");
+Check(!charter.Snapshot().Constitution!.RationSafeguard, "proposal is not law before vote");
+var charterClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(charter))!);
+charter.AdvanceTo(14 * Day);
+for (long t = 7 * Day + 42173; t < 14 * Day; t += 42173) charterClone.AdvanceTo(t);
+charterClone.AdvanceTo(14 * Day);
+Check(Canonical(charter) == Canonical(charterClone), "referendum deterministic across save and time steps");
+var ratified = charter.Snapshot();
+Check(ratified.Constitution!.RationSafeguard && ratified.Constitution.Ballots!.Single().Status == BallotStatus.Ratified, "majority ratifies ration safeguard");
+Check(ratified.Constitution.Ballots.Single().Votes!.Length == 2 && ratified.Constitution.Ballots.Single().Votes!.All(v => v.Support), "adult votes retain actual experience");
+Check(ratified.Rations == RationPolicy.Normal, "ratification restores normal rations when food is sufficient");
+var beforeProhibitedRations = Canonical(charter);
+Reject<InvalidOperationException>(() => charter.SetRations(RationPolicy.Reduced), "captain cannot bypass ration law");
+Check(Canonical(charter) == beforeProhibitedRations, "prohibited order atomic");
+charter.AdvanceTo(21 * Day);
+Check(charter.Snapshot().Associations!.Single().EndedSecond != null && charter.Snapshot().Constitution!.RationSafeguard, "right survives association closure");
+var constitutionalArc = charter.GetNarrativeArcs().Single(a => a.Id == "charter:" + rationBallot.Id);
+Check(constitutionalArc.Status == NarrativeArcStatus.Completed && constitutionalArc.RelatedArcIds.Contains("association:" + rationBallot.AssociationId), "amendment links exact sponsor");
+Check(constitutionalArc.RelatedArcIds.Contains("life:founder") && constitutionalArc.RelatedArcIds.Contains("life:parent"), "constitutional history links voters");
+var emergencyCharter = SimulationCore.Restore(charter.Snapshot() with { FoodUnits = 10000 * Day });
+Check(emergencyCharter.NormalRationFoodRunway() < 30 * Day, "normal food runway recognizes emergency");
+emergencyCharter.SetRations(RationPolicy.Reduced);
+Check(emergencyCharter.Snapshot().Rations == RationPolicy.Reduced, "ration law permits genuine emergency");
+var workCharter = Collective();
+workCharter.EnableShipConstitution();
+workCharter.OrderMaintenance("founder", "parent");
+workCharter.AdvanceTo(12 * Day);
+var workLaw = workCharter.Snapshot();
+Check(workLaw.Constitution!.CompulsoryRest && workLaw.Maintenance!.LeadId == null && workLaw.Maintenance.AssistantId == null, "ratification releases preexisting exhausting orders");
+Reject<InvalidOperationException>(() => workCharter.OrderMaintenance("founder"), "exhausted resident protected by charter");
+var shiftsAtRatification = workLaw.Crew[0].MaintenanceShifts;
+workCharter.AdvanceTo(13 * Day);
+Check(workCharter.Snapshot().Crew[0].MaintenanceShifts == shiftsAtRatification && workCharter.Snapshot().Crew[0].LastActivity == CrewActivity.Rest, "enforcement creates real rest shift");
+workCharter.OrderMaintenance("founder");
+workCharter.AdvanceTo(14 * Day);
+Check(workCharter.Snapshot().Maintenance!.LeadId == null, "standing order automatically released at fatigue threshold");
+var minorityCharter = SimulationCore.Create(Enumerable.Range(0, 5).Select(i =>
+    new CrewMember("v" + i, "Voter " + i, "Resident", -25 * Year, RationStressPerDay: i < 2 ? 2 : 0)),
+    new ConsumptionRates(1000, 2000), 100000000, 100000000, 0);
+minorityCharter.EnableLifeCycles();
+minorityCharter.OrderMaintenance(null);
+minorityCharter.EnableCrewAgency();
+minorityCharter.EnableCollectiveAgency();
+minorityCharter.EnableShipConstitution();
+minorityCharter.SetRations(RationPolicy.Reduced);
+minorityCharter.AdvanceTo(14 * Day);
+// All voters experienced reduced rations, including those with zero morale sensitivity.
+Check(minorityCharter.Snapshot().Constitution!.Ballots!.Single().Votes!.Length == 5, "all adult residents receive a vote");
+var minorityWork = SimulationCore.Create(Enumerable.Range(0, 5).Select(i =>
+    new CrewMember("v" + i, "Voter " + i, "Resident", -25 * Year)),
+    new ConsumptionRates(1000, 2000), 100000000, 100000000, 0);
+minorityWork.EnableLifeCycles();
+minorityWork.OrderMaintenance("v0", "v1");
+minorityWork.EnableCrewAgency();
+minorityWork.EnableCollectiveAgency();
+minorityWork.EnableShipConstitution();
+minorityWork.AdvanceTo(12 * Day);
+Check(!minorityWork.Snapshot().Constitution!.CompulsoryRest && minorityWork.Snapshot().Constitution!.Ballots!.Single().Status == BallotStatus.Rejected, "minority sponsorship cannot enact law");
+minorityWork.AdvanceTo(41 * Day);
+Check(minorityWork.Snapshot().Constitution!.Ballots!.Length == 1, "failed ballot cooldown");
+minorityWork.AdvanceTo(42 * Day);
+Check(minorityWork.Snapshot().Constitution!.Ballots!.Length == 2, "persistent issue may sponsor new referendum after cooldown");
+var badCharter = charter.Snapshot();
+badCharter.Constitution!.Ballots![0] = badCharter.Constitution.Ballots[0] with { Votes = new[] { new CivicVote("founder", true, 14) } };
+Reject<InvalidDataException>(() => SimulationCore.Restore(badCharter), "missing eligible voter rejected");
+Check(charter.Snapshot().Constitution!.Ballots![0].Votes!.Length == 2, "ballot arrays isolated");
+Reject<InvalidDataException>(() => SimulationCore.Restore(charter.Snapshot() with {
+    Constitution = charter.Snapshot().Constitution! with { CompulsoryRest = true }
+}), "unratified right rejected");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
