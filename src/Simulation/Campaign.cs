@@ -131,6 +131,12 @@ public sealed partial class SimulationCore
         Record(delivery == null ? HistoryKind.CargoTraded : HistoryKind.ContractDelivered,
             $"{port.Id}: {cargo} {kilograms:+0;-0} kg, credits {(-price):+0;-0;0}" +
             (delivery == null ? "" : $"; contract={delivery.Id}"));
+        if (delivery != null && port.Governance is { } prior)
+        {
+            int updated = state.Campaign!.Settlements[i].Governance!.ShipReputation;
+            if (updated != prior.ShipReputation)
+                Record(HistoryKind.ShipReputationChanged, $"{port.Id}: {prior.ShipReputation} -> {updated}");
+        }
     }
 
     private static void ValidateCampaign(WorldState s)
