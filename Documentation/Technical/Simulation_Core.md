@@ -267,3 +267,43 @@ buys propellant, travels Earth to Mars, saves and reloads midflight, docks
 and trades at Mars, and returns to Earth. It verifies persistence of the
 crew, infrastructure, location and settlement stock changes. No graphical
 human playtest has been performed.
+
+## Independent settlements and contracts
+
+New campaigns enable aggregate settlement industries at Earth (500 residents)
+and Mars (200). Older saves without Industry retain their static markets.
+At whole world-day boundaries, each station adds bounded daily production,
+serves resident food/water and industrial demand, caps inventory at storage
+capacity, and accumulates unmet demand. Shortage and recovery events are
+recorded on transitions, not repeated each day. The station clock is the
+same world clock as the spacecraft; a global pause or blocked ship pauses
+the entire world. Production is exogenous aggregate output, not a physically
+closed industrial recipe system. Population is a fixed demand parameter,
+not an independently simulated individual or growing demographic roster.
+
+Prices re-evaluate at daily boundaries based on stock relative to a target:
+below half target, twice base price; at least twice target, half base price
+(minimum one credit); otherwise base price. Normal sales to active markets
+use the posted price less a rounded 20% discount. Trades between daily
+updates do not immediately reprice. These are provisional game-balance rules.
+
+The delivery board derives offers from remote stock below half target.
+Quantities are limited to 1000 kg, deficit, available destination storage,
+and rated ship commodity/mass capacity. It does not guarantee available
+current cargo space, route feasibility or future stock conditions. Acceptance
+locks reward and quantity and moves reward credits into escrow. At most
+eight active contracts, one per destination/commodity. Delivery requires
+docking at the requesting port, actual cargo, sufficient storage and a
+valid deadline. Buying that commodity at the destination while its contract
+is active is prohibited. An expired contract returns the escrow to the
+station; a delivered contract credits the ship exactly once. The deadline is
+the 730th whole world-day boundary after the acceptance day. Existing
+accepted contracts can be fulfilled even if market scarcity later improves.
+
+The campaign shows reports for both settlements and a funded delivery
+board. The production smoke now accepts a Mars water contract at Earth,
+saves/reloads during the transfer, delivers at Mars, trades and returns.
+No autonomous inter-settlement shipping, political factions, station
+population progression, technology progression, negotiation, or narrative
+director is implemented. Initial populations, stock, rates, prices and
+deadline are scenario parameters, not canonical setting lore.
