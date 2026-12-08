@@ -218,15 +218,33 @@ public sealed partial class SimulationCore
             if (events.Length == 0 && entry.ResearchSeconds == 0 && entry.DiscoveredSecond == null) continue;
             var spec = ResearchSpecification(entry.Technology);
             string summary = FormattableString.Invariant(
-                $"{entry.ResearchSeconds / 86400.0:F1}/{spec.RequiredDays} research days; ") +
+                $"{entry.ResearchSeconds / 86400.0:F1}/{spec.RequiredDays} locally researched days; ") +
+                (entry.LicensedFrom == null ? "" : "Licensed from " + entry.LicensedFrom + "; ") +
                 (entry.DiscoveredSecond == null ? "not discovered" : entry.InstalledSecond == null ? "knowledge archived, not installed" :
                     TechnologyOperational(s, entry.Technology) ? "installed and operational" : "knowledge retained, installed capability suspended");
             arcs.Add(new NarrativeArc("technology:" + entry.Technology, NarrativeArcKind.TechnologyDevelopment,
                 entry.DiscoveredSecond == null ? NarrativeArcStatus.Developing : NarrativeArcStatus.Completed,
                 "Technology: " + entry.Technology, summary, events.Select(EventMilestone).ToArray(),
                 events.Where(e => e.Subjects!.CrewId != null).Select(e => CrewArcId(e.Subjects!.CrewId!))
+                    .Concat((s.Campaign?.Licenses ?? Array.Empty<TechnologyLicense>()).Where(l => l.Technology == entry.Technology)
+                        .Select(l => "station-tech:" + l.PortId + ":" + l.Technology))
                     .Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray()));
         }
+        foreach (var port in s.Campaign?.Settlements ?? Array.Empty<Settlement>())
+            foreach (var entry in port.Research?.Knowledge ?? Array.Empty<StationTechnology>())
+            {
+                var events = tagged.Where(e => e.Subjects!.PortId == port.Id && e.Subjects.TechnologyId == entry.Technology).ToArray();
+                if (events.Length == 0 && entry.ResearchDays == 0 && entry.KnownSecond == null) continue;
+                int required = ResearchSpecification(entry.Technology).RequiredDays * port.Research!.ResearchScale;
+                string summary = $"{entry.ResearchDays}/{required} local research days; " +
+                    (entry.KnownSecond == null ? "not discovered" : entry.Licensed ? "licensed from ship" : "independently discovered") +
+                    (entry.InstalledSecond == null ? "; not installed" : "; installed");
+                arcs.Add(new NarrativeArc("station-tech:" + port.Id + ":" + entry.Technology, NarrativeArcKind.TechnologyDevelopment,
+                    entry.KnownSecond == null ? NarrativeArcStatus.Developing : NarrativeArcStatus.Completed,
+                    port.Name + ": " + entry.Technology, summary, events.Select(EventMilestone).ToArray(),
+                    (s.Campaign!.Licenses ?? Array.Empty<TechnologyLicense>()).Any(l => l.PortId == port.Id && l.Technology == entry.Technology)
+                        ? new[] { "technology:" + entry.Technology } : Array.Empty<string>()));
+            }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
 
