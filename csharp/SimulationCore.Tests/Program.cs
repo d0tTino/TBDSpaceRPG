@@ -647,4 +647,9 @@ int crisisIndex = Array.FindIndex(misleading.History, h => h.Kind == HistoryKind
 misleading.History[crisisIndex] = misleading.History[crisisIndex] with { Detail = "earth: misleading display text" };
 var exact = SimulationCore.Restore(misleading).GetNarrativeArcs().Single(a => a.Kind == NarrativeArcKind.CivicCrisis);
 Check(exact.Id == civicArc.Id && exact.Title.Contains("Mars"), "identity is not parsed from display text");
+var linkedBrief = director.GetDirectorBrief();
+Check(linkedBrief.Encounters.Single(e => e.Id == "contract:" + directorContract.Id).RelatedArcIds!.Contains("delivery:" + directorContract.Id), "current commitment links to persistent arc");
+Check(linkedBrief.Encounters.SelectMany(e => e.RelatedArcIds!).All(id => linkedBrief.ArcReferences!.Any(a => a.Id == id)), "director archive references resolve");
+var successionBrief = successorStory.GetDirectorBrief();
+Check(successionBrief.Encounters.Single(e => e.Id == "crew:succession").RelatedArcIds!.Contains("life:founder"), "retirement warning links to chief history");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
