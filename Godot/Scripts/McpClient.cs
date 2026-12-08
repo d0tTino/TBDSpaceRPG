@@ -1,5 +1,4 @@
 using System.Net.Http;
-using SystemHttpClient = System.Net.Http.HttpClient;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -77,7 +76,7 @@ public partial class McpClient : Control
     {
         try
         {
-            using var client = new SystemHttpClient();
+            using var client = new System.Net.Http.HttpClient();
             var json = JsonSerializer.Serialize(new { type = "godot_error", message });
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
             await client.PostAsync("http://localhost:8090/event", content);
