@@ -262,6 +262,17 @@ public partial class CampaignConsole : Control
                 Button(directorPanel, choice.Label, () =>
                     Core.ExecuteDirectorChoice(brief.Revision, encounter.Id, choice.Id));
             }
+            foreach (string arcId in encounter.RelatedArcIds ?? Array.Empty<string>())
+            {
+                var arc = brief.ArcReferences!.Single(a => a.Id == arcId);
+                Button(directorPanel, "Open history: " + arc.Title, () =>
+                {
+                    int index = Array.FindIndex(narrativeArcs, a => a.Id == arcId);
+                    if (index < 0) throw new InvalidOperationException("Archive changed; refresh the briefing.");
+                    arcChoice.Select(index);
+                    ShowArc();
+                });
+            }
             directorPanel.AddChild(new HSeparator());
         }
         if (brief.Encounters.Length > VisibleDirectorEncounters)
