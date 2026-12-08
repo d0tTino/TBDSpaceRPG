@@ -1338,4 +1338,26 @@ reopenedSalvage.Campaign.Settlements[0] = host with { Stock = host.Stock with { 
 var salvageRetry = SimulationCore.Restore(reopenedSalvage);
 salvageRetry.AdvanceTo(60 * Day);
 Check(salvageRetry.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.Retired, "mothballed hull retries funded liquidation");
+var congestedCompanyState = commercialBooking;
+var congestedPorts = congestedCompanyState.Campaign!.Settlements.ToArray();
+congestedPorts[1] = congestedPorts[1] with { Stock = congestedPorts[1].Stock with {
+    Water = congestedPorts[1].Industry!.Capacity.Water } };
+var congestedCompany = SimulationCore.Restore(congestedCompanyState with {
+    Campaign = congestedCompanyState.Campaign with { Settlements = congestedPorts } });
+congestedCompany.AdvanceTo(commercialTrip.ArrivalSecond);
+var heldPayment = congestedCompany.Snapshot();
+Check(heldPayment.Campaign!.Freight!.Single(v => v.Id == commercialVessel.Id).Stage == FreightStage.Unloading &&
+    heldPayment.Campaign.Enterprises!.Single(f => f.HomePort == "earth").Revenue == 0, "blocked unloading does not release company escrow");
+Check(AllMoney(heldPayment) == totalMoney, "unloading escrow remains in conserved money total");
+heldPayment.Campaign.Settlements[1] = heldPayment.Campaign.Settlements[1] with {
+    Stock = heldPayment.Campaign.Settlements[1].Stock with {
+        Water = heldPayment.Campaign.Settlements[1].Industry!.Capacity.Water - commercialTrip.InitialGrams } };
+var paidAfterStorage = SimulationCore.Restore(heldPayment);
+paidAfterStorage.AdvanceTo((commercialTrip.ArrivalSecond / Day + 1) * Day);
+Check(paidAfterStorage.Snapshot().Campaign!.Enterprises!.Single(f => f.HomePort == "earth").Revenue == commercialTrip.PaidCredits &&
+    AllMoney(paidAfterStorage.Snapshot()) == totalMoney, "unloading retries settle company escrow exactly once");
+var companyArc = distressedCompany.GetNarrativeArcs().Single(a => a.Id == "enterprise:earth");
+Check(companyArc.RelatedArcIds.Contains("fleet:freight-earth") && companyArc.Milestones.Any(m => m.Text.Contains("EnterpriseFounded")) &&
+    companyArc.Milestones.Any(m => m.Text.Contains("FreighterLiquidated")), "enterprise archive traces formation and real vessel disposition");
+Check(distressedCompany.GetDirectorBrief().Encounters.Any(e => e.Id == "enterprise:earth" && e.RelatedArcIds!.Contains(e.Id)), "actual distress creates grounded company narrative");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
