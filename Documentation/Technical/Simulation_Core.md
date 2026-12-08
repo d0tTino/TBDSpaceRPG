@@ -221,3 +221,49 @@ funding, invalid snapshots, and time-partition/save-load equivalence. The
 production Godot economy smoke tests two years, construction, birth and
 save/resume. Open res://Scenes/HabitatEconomyLab.tscn, or use its link in
 the crew history console. Each laboratory has a separate save.
+
+## Integrated campaign
+
+The Godot project's default scene is now res://Scenes/Campaign.tscn.
+The original Flight scene and three laboratories remain available for
+focused experimentation. Campaign saves are independent of the old station
+upgrade files and laboratory saves; no automatic migration is attempted.
+
+CampaignState belongs to the authoritative WorldState. It contains docking
+status, current/last port, ship credits, dry mass, fuel and wet-mass limits,
+specific impulse and finite settlement inventories with fixed per-kilogram
+prices and treasuries. The starting scenario contains Earth and Mars orbital
+settlements. A trade changes both stock ledgers and both credit balances
+atomically; negative quantities sell cargo, positive quantities buy it.
+Trade requires docking. Ship food, water and parts storage, fuel capacity,
+cargo mass, station stock and available credit are validated before commit.
+Direct scenario-only supply grants are disabled in the campaign.
+
+CampaignNavigation derives a transfer from the current simulation epoch,
+the ports' circular heliocentric orbit parameters and actual ship mass.
+Installed construction material remains part of wet mass. The same analytic
+model provides preview and committed burns. A committed plan closes trading
+immediately, even while waiting for its launch window; a completed transfer
+requires explicit docking to change ports. The core's generic scheduling API
+validates campaign endpoints and mass; the navigation adapter calculates and
+validates analytic timing and burn budgets. It is not a security boundary
+against arbitrary callers constructing synthetic schedules.
+
+The campaign console exposes navigation, trade, production power policies,
+rationing, maintenance, infrastructure, family registration and history using
+one simulation instance and one save. Supply runway warnings are projections
+at current production and consumption rates, not guarantees. The transfer
+model assumes circular coplanar orbits, constant planned non-propellant mass
+during burns, and abstract orbital rendezvous, not planetary descent.
+The integer clock rounds transfer times to whole seconds. Markets do not yet
+produce or consume independently, prices are static with no spread, and
+there is no station construction, faction economy, rescue service, or
+contract system. Shortages can strand a campaign if the player has no
+remaining means of resolving them. Construction and demographic thresholds
+remain provisional game balance.
+
+The production campaign smoke test builds an upgrade, registers a child,
+buys propellant, travels Earth to Mars, saves and reloads midflight, docks
+and trades at Mars, and returns to Earth. It verifies persistence of the
+crew, infrastructure, location and settlement stock changes. No graphical
+human playtest has been performed.
