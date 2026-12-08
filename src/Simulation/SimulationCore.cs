@@ -9,7 +9,7 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
@@ -168,6 +168,7 @@ public sealed partial class SimulationCore
                 if (state.LifeCycles != null) ResolveLifeTransitions();
                 if (activeMaintenance) ResolveMaintenanceShift();
                 if (state.LifeCycles != null) ResolveMentorship();
+                if (state.Campaign != null) ResolveSettlements();
             }
             ProcessBoundary();
             if (state.Second < targetSecond && step < wanted)
