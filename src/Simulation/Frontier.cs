@@ -160,14 +160,15 @@ public sealed partial class SimulationCore
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or OverflowException)
         { throw new InvalidDataException("Invalid colony orbit.", ex); }
         if (expected != (e with { Migrants = null }) ||
+            (sponsor.Demographics is { } d && d.EnabledSecond < e.BookedSecond && e.Migrants == null) ||
             (e.Migrants != null && (!ValidCohorts(e.Migrants) || Population(e.Migrants) != e.Settlers ||
                 e.Migrants.Any(x => x.Age < 18 || x.Age >= 65) || e.Migrants.Sum(x => x.Skilled) != 1 ||
-                sponsor.Demographics == null || sponsor.Demographics.Emigrants < e.Settlers)) || f.Stage == ColonyStage.Waiting && s.Second >= e.DepartureSecond ||
+                sponsor.Demographics == null || sponsor.Demographics.Emigrants != e.Settlers)) || f.Stage == ColonyStage.Waiting && s.Second >= e.DepartureSecond ||
             f.Stage == ColonyStage.InFlight && (s.Second < e.DepartureSecond || s.Second >= e.ArrivalSecond) ||
             f.Stage == ColonyStage.Founded && (s.Second < e.ArrivalSecond || colony!.RadiusKm != f.Site.RadiusKm ||
                 colony.EpochAngle != f.Site.EpochAngle || colony.Industry == null ||
                 colony.Governance == null || colony.Research == null || (colony.Demographics == null ? colony.Industry.Population != e.Settlers :
-                    colony.Demographics.InitialPopulation != e.Settlers)))
+                    colony.Demographics.InitialPopulation != e.Settlers || (e.Migrants != null && colony.Demographics.EnabledSecond != e.ArrivalSecond))))
             throw new InvalidDataException("Invalid colony expedition schedule or resources.");
     }
 }
