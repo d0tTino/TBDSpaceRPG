@@ -9,7 +9,7 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
@@ -48,7 +48,7 @@ public sealed record WorldState(
     int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
     ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
     VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History,
-    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null)
+    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null)
 {
     public decimal FoodGrams => FoodUnits / 86400m;
     public decimal WaterGrams => WaterUnits / 86400m;
@@ -142,23 +142,24 @@ public sealed partial class SimulationCore
             // Work is resolved on fixed world-day boundaries, not render frames.
             bool activeMaintenance = state.Maintenance != null &&
                 (state.LifeCycles != null || state.Stage is VoyageStage.Waiting or VoyageStage.InFlight);
-            bool daily = activeMaintenance || state.LifeCycles != null;
+            bool daily = activeMaintenance || state.LifeCycles != null || state.Economy != null;
             long untilShift = SecondsPerDay - state.Second % SecondsPerDay;
             long shift = daily && state.Second <= long.MaxValue - untilShift
                 ? state.Second + untilShift : long.MaxValue;
             long wanted = Math.Min(Math.Min(targetSecond, boundary), shift) - state.Second;
             long foodRate = FoodRate, waterRate = WaterRate;
-            long available = Math.Min(Runway(state.FoodUnits, foodRate), Runway(state.WaterUnits, waterRate));
+            var economy = state.Economy == null ? null : CalculateEconomy(state);
+            long available = economy == null
+                ? Math.Min(Runway(state.FoodUnits, foodRate), Runway(state.WaterUnits, waterRate))
+                : EconomyRunway(state, economy);
             long step = Math.Min(wanted, available);
             if (step > 0)
             {
-                state = state with
-                {
-                    Second = state.Second + step,
-                    FoodUnits = state.FoodUnits - step * foodRate,
-                    WaterUnits = state.WaterUnits - step * waterRate,
-                    Crew = AdvanceCrew(step)
-                };
+                var crew = AdvanceCrew(step);
+                if (economy != null) AdvanceEconomy(step, economy);
+                else state = state with { FoodUnits = state.FoodUnits - step * foodRate,
+                    WaterUnits = state.WaterUnits - step * waterRate };
+                state = state with { Second = state.Second + step, Crew = crew };
             }
             if (daily && step == untilShift)
             {
@@ -318,6 +319,7 @@ public sealed partial class SimulationCore
         int repair = lead < 0 ? 0 : WorkOutput(crew[lead], managed);
         if (assistant >= 0) repair += WorkOutput(crew[assistant], managed) / 2 + trust / 5;
         repair = Math.Max(0, repair);
+        if (state.Economy != null) repair = FundMaintenance(repair);
         const int wear = 45;
         int condition = Math.Clamp(m.ConditionBasisPoints - wear + repair, 0, 10000);
         void Train(int index)
@@ -423,6 +425,7 @@ public sealed partial class SimulationCore
 
     public SupplyForecast Forecast()
     {
+        if (state.Economy != null) return ForecastEconomy();
         long foodSeconds = Runway(state.FoodUnits, FoodRate);
         long waterSeconds = Runway(state.WaterUnits, WaterRate);
         long? remaining = state.Voyage == null ? null : Math.Max(0, state.Voyage.ArrivalSecond - state.Second);
@@ -446,6 +449,8 @@ public sealed partial class SimulationCore
         long food = checked(state.FoodUnits + ToUnits(foodGrams));
         long water = checked(state.WaterUnits + ToUnits(waterGrams));
         long fuel = checked(state.FuelGrams + fuelGrams);
+        if (state.Economy is { } e && (food > ToUnits(e.Design.FoodCapacityGrams) || water > ToUnits(e.Design.WaterCapacityGrams)))
+            throw new InvalidOperationException("Resupply exceeds habitat storage capacity.");
         state = state with { FoodUnits = food, WaterUnits = water, FuelGrams = fuel };
         if (state.Blocked != ResourceShortage.None)
             state = state with { Blocked = CurrentShortage() };
@@ -455,6 +460,7 @@ public sealed partial class SimulationCore
 
     private ResourceShortage CurrentShortage()
     {
+        if (state.Economy != null) return EconomyShortage(state, CalculateEconomy(state));
         var result = ResourceShortage.None;
         if (state.FoodUnits < FoodRate) result |= ResourceShortage.Food;
         if (state.WaterUnits < WaterRate) result |= ResourceShortage.Water;
@@ -543,6 +549,7 @@ public sealed partial class SimulationCore
                 throw new InvalidDataException("Invalid or duplicate crew identity.");
 
         ValidateLifeCycles(s, ids);
+        ValidateEconomy(s);
         long living = s.Crew.LongCount(c => c.IsAlive);
         // Check the normal rate too, so switching policies cannot overflow.
         _ = checked(s.Rates.FoodGramsPerPersonDay * s.Crew.LongLength);
@@ -570,6 +577,7 @@ public sealed partial class SimulationCore
         long w = checked(WaterPerPerson(s.Rates, m) * living);
         var shortage = (s.FoodUnits < f ? ResourceShortage.Food : ResourceShortage.None) |
             (s.WaterUnits < w ? ResourceShortage.Water : ResourceShortage.None);
+        if (s.Economy != null) shortage = EconomyShortage(s, CalculateEconomy(s));
         if (s.Blocked != ResourceShortage.None && s.Blocked != shortage)
             throw new InvalidDataException("Invalid shortage state.");
 
