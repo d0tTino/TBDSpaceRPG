@@ -126,10 +126,15 @@ public sealed partial class SimulationCore
         {
             var student = crew[i];
             if (student.LifeStage != LifeStage.Child || student.AgeYearsAt(state.Second) < 6) continue;
-            var teacher = crew.Where(c => c.IsAlive && c.LifeStage != LifeStage.Child &&
-                c.EngineeringSkill >= 50 && c.EngineeringSkill > student.EngineeringSkill &&
+            bool Qualified(CrewMember c) => c.IsAlive && c.LifeStage != LifeStage.Child &&
+                c.EngineeringSkill >= 50 && c.EngineeringSkill > student.EngineeringSkill;
+            var incumbent = crew.FirstOrDefault(c => c.Id == student.MentorId && Qualified(c));
+            // A missed session does not dissolve a long-term mentorship.
+            if (incumbent != null && (incumbent.Fatigue >= 75 || used.Contains(incumbent.Id)))
+                continue;
+            var teacher = incumbent ?? crew.Where(c => Qualified(c) &&
                 c.Fatigue < 75 && !used.Contains(c.Id))
-                .OrderByDescending(c => c.Id == student.MentorId)
+                .OrderByDescending(c => c.Id == state.LifeCycles!.ChiefEngineerId)
                 .ThenByDescending(c => c.Id == student.ParentOneId || c.Id == student.ParentTwoId)
                 .ThenByDescending(c => c.EngineeringSkill).ThenBy(c => c.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
