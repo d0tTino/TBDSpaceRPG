@@ -382,4 +382,51 @@ var badEconomy = colony.Snapshot();
 Reject<InvalidDataException>(() => SimulationCore.Restore(badEconomy with {
     Economy = badEconomy.Economy! with { PartsUnits = -1 }
 }), "invalid economy snapshot rejected");
+// Persistent campaign and atomic settlement exchange.
+var campaignCore = Colony();
+var earth = new Settlement("earth", "Earth", 149597870.7, 0,
+    new CargoStock(100000, 10000000, 200000000, 50000000, 5000000, 10000),
+    new CargoStock(4, 1, 2, 3, 5, 10), 1000000);
+var mars = earth with { Id = "mars", Name = "Mars", RadiusKm = 227939200, EpochAngle = 46 * Math.PI / 180 };
+campaignCore.EnableCampaign("earth", 1000000, 20000000, 30000000, 150000000, 3000,
+    new[] { earth, mars });
+var campaignStart = campaignCore.Snapshot();
+campaignCore.TradeCargo(Cargo.Propellant, 10000);
+var fueled = campaignCore.Snapshot();
+Check(fueled.FuelGrams == 10000000, "purchased propellant credited");
+Check(fueled.Campaign!.Settlements[0].Stock.Propellant == earth.Stock.Propellant - 10000000, "station stock debited");
+Check(fueled.Campaign.Credits + fueled.Campaign.Settlements[0].Credits ==
+    campaignStart.Campaign!.Credits + earth.Credits, "credits conserved");
+campaignCore.TradeCargo(Cargo.Material, -10);
+Check(campaignCore.Snapshot().Economy!.MaterialUnits == campaignStart.Economy!.MaterialUnits - 10000 * Day, "sell cargo debits ship");
+Check(campaignCore.Snapshot().Campaign!.Settlements[0].Stock.Material == earth.Stock.Material + 10000, "sell cargo credits port");
+var beforeRejectedTrade = Canonical(campaignCore);
+Reject<InvalidOperationException>(() => campaignCore.TradeCargo(Cargo.Propellant, 300000), "finite station stock enforced");
+Reject<InvalidDataException>(() => campaignCore.TradeCargo(Cargo.Propellant, 30000), "fuel tank capacity enforced");
+Reject<InvalidOperationException>(() => campaignCore.TradeCargo(Cargo.Propellant, -11000), "cannot sell missing cargo");
+Reject<InvalidOperationException>(() => campaignCore.StockEconomy(1, 1), "campaign disallows free precursor grants");
+Reject<InvalidOperationException>(() => campaignCore.Resupply(1, 1, 1), "campaign disallows free supply grants");
+Check(Canonical(campaignCore) == beforeRejectedTrade, "rejected trade is atomic");
+var campaignSnapshot = campaignCore.Snapshot();
+campaignSnapshot.Campaign!.Settlements[0] = mars;
+Check(campaignCore.Snapshot().Campaign!.Settlements[0].Id == "earth", "settlement array snapshot isolation");
+var transfer = new TransferParameters(earth.RadiusKm, mars.RadiusKm, SimulationCore.SolarMu,
+    earth.EpochAngle, mars.EpochAngle, (long)Math.Ceiling(SimulationCore.CampaignWetMass(campaignCore.Snapshot())), 3000);
+Reject<InvalidOperationException>(() => campaignCore.ScheduleVoyage("earth", 0, Day, 0, 0, transfer), "same port route refused");
+Reject<ArgumentException>(() => campaignCore.ScheduleVoyage("mars", 0, Day, 0, 0), "campaign requires transfer definition");
+campaignCore.ScheduleVoyage("mars", Day, 2 * Day, 1000, 1000, transfer);
+Check(!campaignCore.Snapshot().Campaign!.Docked, "plotting closes docking");
+Reject<InvalidOperationException>(() => campaignCore.TradeCargo(Cargo.Food, 1), "no remote trade");
+Reject<InvalidOperationException>(() => campaignCore.DockAtArrival(), "no premature docking");
+campaignCore.AdvanceTo(3 * Day);
+Check(campaignCore.Snapshot().Stage == VoyageStage.Arrived && !campaignCore.Snapshot().Campaign!.Docked, "arrival requires explicit docking");
+campaignCore.DockAtArrival();
+Check(campaignCore.Snapshot().Campaign!.PortId == "mars" && campaignCore.Snapshot().Campaign!.Docked, "dock at arrival settlement");
+campaignCore.TradeCargo(Cargo.Propellant, 1);
+Check(campaignCore.Snapshot().Campaign!.Settlements[1].Stock.Propellant == mars.Stock.Propellant - 1000, "destination inventory used");
+var campaignRestored = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(campaignCore))!);
+Check(Canonical(campaignRestored) == Canonical(campaignCore), "campaign snapshot round trip");
+Reject<InvalidDataException>(() => SimulationCore.Restore(campaignCore.Snapshot() with {
+    Campaign = campaignCore.Snapshot().Campaign! with { PortId = "earth" }
+}), "invalid docking snapshot rejected");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
