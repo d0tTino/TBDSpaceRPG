@@ -36,6 +36,8 @@ public partial class CampaignConsole : Control
         overview = Output(content);
         error = Output(content);
         content.AddChild(new Label { Text = "NARRATIVE DIRECTOR / CURRENT SITUATION" });
+        Button(content, "Export grounded briefing JSON", () => System.IO.File.WriteAllText(
+            ProjectSettings.GlobalizePath("user://director-brief.json"), Core.ExportDirectorBrief()));
         directorPanel = new VBoxContainer();
         content.AddChild(directorPanel);
         content.AddChild(new Label { Text = "NAVIGATION" });
