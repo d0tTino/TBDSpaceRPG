@@ -5,6 +5,6 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/Simulation/SimulationCore.cs" />
+    <Compile Include="../../src/Simulation/*.cs" />
   </ItemGroup>
 </Project>
