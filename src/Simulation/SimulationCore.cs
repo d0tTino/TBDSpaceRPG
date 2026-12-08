@@ -9,7 +9,7 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision, CrewAgencyEnabled, CrewConcernRaised, CrewConcernResolved, CrewRestGranted, CrewProjectCompleted, CrewPriorityChanged }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
@@ -21,7 +21,7 @@ public sealed record CrewMember(string Id, string Name, string Role, long BirthS
     CrewPriority Priority = CrewPriority.Duty, int Fatigue = 0,
     CrewActivity LastActivity = CrewActivity.Routine, int StudyDays = 0,
     LifeStage LifeStage = LifeStage.Adult, string? ParentOneId = null, string? ParentTwoId = null,
-    string? MentorId = null, int MentoredDays = 0, long? DeathSecond = null, int Generation = 0)
+    string? MentorId = null, int MentoredDays = 0, long? DeathSecond = null, int Generation = 0, CrewAgency? Agency = null)
 {
     public decimal Morale => MoraleUnits / 86400m;
     public bool IsAlive => LifeStage != LifeStage.Deceased;
@@ -49,7 +49,7 @@ public sealed record WorldState(
     int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
     ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
     VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History,
-    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null, CampaignState? Campaign = null)
+    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null, CampaignState? Campaign = null, bool CrewAgencyEnabled = false)
 {
     public decimal FoodGrams => FoodUnits / 86400m;
     public decimal WaterGrams => WaterUnits / 86400m;
@@ -169,6 +169,7 @@ public sealed partial class SimulationCore
                 if (state.LifeCycles != null) ResolveLifeTransitions();
                 if (activeMaintenance) ResolveMaintenanceShift();
                 if (state.LifeCycles != null) ResolveMentorship();
+                if (state.CrewAgencyEnabled) ResolveCrewAgency();
                 if (state.Campaign != null) ResolveSettlements();
             }
             ProcessBoundary();
@@ -206,6 +207,7 @@ public sealed partial class SimulationCore
     // serve as lead or assistant, but never both on the same shift.
     public void AssignMaintenance(string? leadId, string? assistantId = null)
     {
+        if (state.CrewAgencyEnabled) throw new InvalidOperationException("Use captain orders or delegation when agency is enabled.");
         if (leadId == null && assistantId != null ||
             leadId != null && !state.Crew.Any(c => c.Id == leadId && c.LifeStage == LifeStage.Adult) ||
             assistantId != null && (!state.Crew.Any(c => c.Id == assistantId && c.LifeStage == LifeStage.Adult) || leadId == assistantId))
@@ -232,6 +234,8 @@ public sealed partial class SimulationCore
 
     public void OrderMaintenance(string? leadId, string? assistantId = null)
     {
+        if (state.Crew.Any(p => (p.Id == leadId || p.Id == assistantId) && Protected(p)))
+            throw new InvalidOperationException("Resident is on protected rest.");
         if (leadId == null && assistantId != null ||
             leadId != null && !state.Crew.Any(c => c.Id == leadId && c.LifeStage == LifeStage.Adult) ||
             assistantId != null && (!state.Crew.Any(c => c.Id == assistantId && c.LifeStage == LifeStage.Adult) || leadId == assistantId))
@@ -270,8 +274,8 @@ public sealed partial class SimulationCore
             _ => -15
         };
         int Willingness(CrewMember p) =>
-            WorkOutput(p, true) + Preference(p) + urgency - p.Fatigue - 15;
-        var candidates = state.Crew.Where(p => p.LifeStage == LifeStage.Adult && p.Fatigue < (urgency == 60 ? 95 : 75) && Willingness(p) > 0)
+            WorkOutput(p, true) + Preference(p) + urgency - p.Fatigue - 15 + (p.Agency?.CaptainTrust ?? 0) / 5;
+        var candidates = state.Crew.Where(p => p.LifeStage == LifeStage.Adult && !Protected(p) && p.Fatigue < (urgency == 60 ? 95 : 75) && Willingness(p) > 0)
             .OrderBy(p => p.Id, StringComparer.Ordinal).ToArray();
         string? lead = null, assistant = null;
         int best = 0;
@@ -379,7 +383,7 @@ public sealed partial class SimulationCore
             }
             if (i == lead || i == assistant)
                 crew[i] = p with { Fatigue = Math.Min(100, p.Fatigue + 25), LastActivity = CrewActivity.Maintenance };
-            else if (p.Fatigue >= 40 || p.Priority == CrewPriority.Rest)
+            else if (Protected(p) || p.Fatigue >= 40 || p.Priority == CrewPriority.Rest)
                 crew[i] = p with { Fatigue = Math.Max(0, p.Fatigue - 35), LastActivity = CrewActivity.Rest };
             else if (p.Priority == CrewPriority.Learning)
             {
@@ -557,6 +561,7 @@ public sealed partial class SimulationCore
                 throw new InvalidDataException("Invalid or duplicate crew identity.");
 
         ValidateLifeCycles(s, ids);
+        ValidateCrewAgency(s);
         ValidateEconomy(s);
         ValidateCampaign(s);
         long living = s.Crew.LongCount(c => c.IsAlive);
