@@ -51,7 +51,8 @@ for a second time system.
 3. Generalize the scheduler beyond a single voyage. Add deterministic recurring
    systems, same-timestamp ordering, player decisions, and a documented random
    stream for reproducible failures. Advance time to the next meaningful event.
-4. Extend individual crew condition beyond morale to skills, relationships, tasks and history.
+4. Extend the maintenance-specific crew model into general work assignments,
+   relationship types, individual goals, health, and personal history.
    Introduce aging, education, retirement, birth/death and succession only once
    these consequences can be demonstrated in a small scenario.
 5. Add a constrained AI Director adapter. Provide verified world facts and
@@ -61,3 +62,33 @@ for a second time system.
 
 Do not begin an expansive service architecture or procedural civilization model
 before the vertical slice is tested and playable.
+
+## Maintenance and working relationships
+
+Assign a lead and optionally an assistant from the persistent crew roster.
+Unassigned maintenance is allowed and intentionally causes wear. Each active
+voyage resolves work at the next whole world-day boundary, including waiting
+for departure. The daily shift resolves after consumption and morale, before
+any departure/arrival at that same timestamp. Legacy saves without maintenance
+data retain the earlier behavior until a maintenance program is assigned.
+
+The water recycler has 0–10000 basis points of condition. Daily wear is 45
+basis points. The lead contributes engineering competency scaled by morale
+(50–100%); the assistant contributes half their output plus a small trust
+modifier. Every ten assigned shifts raises engineering skill by one, capped
+at 100. A pair's shared shifts and trust (-50 to +50) persist independently
+of who leads. Trust improves when the team's repair output meets wear and
+declines otherwise. This is a cooperative work relationship, not a general
+friendship or romance model.
+
+Below 60% condition, water demand increases by 25%, conservatively rounded
+to whole grams/person/day; restoration reverses that cost. Forecasts assume
+current rates, not future repairs or wear. The event history records
+assignment changes and threshold crossings. No external randomness is used.
+These numbers are provisional game balance, not an engineering failure
+probability or realistic life support model. There is no destruction state,
+parts inventory, shift fatigue, injury, or autonomous task selection yet.
+
+The voyage scene assigns Morgan and Sana by default and permits manual
+reassignment. Tests exercise degradation, restoration, individual training,
+pair identity, persistence, and step-size invariance.
