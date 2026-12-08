@@ -12,6 +12,10 @@ public partial class CampaignConsole : Control
     private Label overview = null!, market = null!, route = null!, history = null!, error = null!, crew = null!;
     private OptionButton destination = null!, commodity = null!, parent = null!;
     private SpinBox quantity = null!;
+    private OptionButton offerChoice = null!, contractChoice = null!;
+    private Label settlements = null!, deliveries = null!;
+    private DeliveryOffer[] offers = Array.Empty<DeliveryOffer>();
+    private DeliveryContract[] activeContracts = Array.Empty<DeliveryContract>();
     private VoyagePlot plot = null!;
     private LineEdit childName = null!;
     private string[] destinations = Array.Empty<string>(), parents = Array.Empty<string>();
@@ -56,6 +60,16 @@ public partial class CampaignConsole : Control
         Button(trade, "Buy", () => Trade(1));
         Button(trade, "Sell", () => Trade(-1));
         market = Output(content);
+        content.AddChild(new Label { Text = "INDEPENDENT SETTLEMENTS / ECONOMIC REPORTS" });
+        settlements = Output(content);
+        content.AddChild(new Label { Text = "DELIVERY CONTRACTS / FUNDED REQUESTS" });
+        offerChoice = new OptionButton();
+        content.AddChild(offerChoice);
+        Button(content, "Accept selected delivery", AcceptDelivery);
+        contractChoice = new OptionButton();
+        content.AddChild(contractChoice);
+        Button(content, "Deliver selected contract", Deliver);
+        deliveries = Output(content);
         content.AddChild(new Label { Text = "HABITAT OPERATIONS" });
         var power = new HBoxContainer();
         content.AddChild(power);
@@ -139,6 +153,47 @@ public partial class CampaignConsole : Control
 
     private void Trade(int sign) => Core.TradeCargo((Cargo)commodity.GetSelectedId(), sign * (long)quantity.Value);
 
+    private void AcceptDelivery()
+    {
+        int selected = offerChoice.Selected;
+        if (selected < 0 || selected >= offers.Length) throw new InvalidOperationException("Choose an available offer.");
+        var offer = offers[selected];
+        Core.AcceptDelivery(offer.PortId, offer.Cargo);
+    }
+
+    private void Deliver()
+    {
+        int selected = contractChoice.Selected;
+        if (selected < 0 || selected >= activeContracts.Length) throw new InvalidOperationException("Choose an active contract.");
+        Core.DeliverContract(activeContracts[selected].Id);
+    }
+
+    private void RefreshSettlements(WorldState s)
+    {
+        var c = s.Campaign!;
+        settlements.Text = string.Join("\n\n", c.Settlements.Select(p =>
+        {
+            if (p.Industry is not { } i) return p.Name + " | Static market";
+            string shortages = string.Join(", ", Enum.GetValues<Cargo>().Where(k => (i.ShortageMask & (1 << (int)k)) != 0));
+            string stock = string.Join(" | ", Enum.GetValues<Cargo>().Select(k =>
+                $"{k} {p.Stock.Get(k) / 1000.0:F0} kg"));
+            return $"{p.Name} | Population {i.Population} | {i.DaysOperated} operating days | Treasury {p.Credits}\n" +
+                $"Unmet demand today: {(shortages.Length == 0 ? "none" : shortages)}\n{stock}";
+        }));
+        offers = Core.DeliveryOffers();
+        offerChoice.Clear();
+        foreach (var o in offers)
+            offerChoice.AddItem($"{o.PortId}: {o.Kilograms} kg {o.Cargo} | {o.RewardCredits} credits");
+        if (offers.Length == 0) offerChoice.AddItem("No available remote requests");
+        activeContracts = (c.Contracts ?? Array.Empty<DeliveryContract>()).Where(x => x.Status == ContractStatus.Accepted).ToArray();
+        contractChoice.Clear();
+        foreach (var x in activeContracts)
+            contractChoice.AddItem($"{x.PortId}: {x.Kilograms} kg {x.Cargo} | {x.RewardCredits} credits");
+        if (activeContracts.Length == 0) contractChoice.AddItem("No active contracts");
+        deliveries.Text = string.Join("\n", activeContracts.Select(x =>
+            $"{x.Id} | Deliver to {x.PortId} | {x.Kilograms} kg {x.Cargo} | Due day {x.DeadlineSecond / 86400} | Reward {x.RewardCredits} credits"));
+    }
+
     private void AssignEngineer()
     {
         var engineer = Core.Snapshot().Crew.Where(c => c.LifeStage == LifeStage.Adult)
@@ -178,6 +233,7 @@ public partial class CampaignConsole : Control
             route.Text = FormattableString.Invariant($"Committed transfer: departure day {leg.DepartureSecond / 86400.0:F2} | arrival day {leg.ArrivalSecond / 86400.0:F2} | Planned burn {(leg.DepartureFuelGrams + leg.ArrivalFuelGrams) / 1000.0:F1} kg");
         market.Text = c.Docked ? $"Treasury: {port.Credits} credits\n" + string.Join("\n", Enum.GetValues<Cargo>().Select(k =>
             $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available, {port.CreditsPerKg.Get(k)} credits/kg")) : "Market unavailable until docking.";
+        RefreshSettlements(s);
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
             string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}"));
         parents = s.Crew.Where(p => p.LifeStage == LifeStage.Adult).Select(p => p.Id).ToArray();
@@ -186,7 +242,8 @@ public partial class CampaignConsole : Control
         history.Text = "CAMPAIGN CHRONICLE\n" + string.Join("\n", s.History.Where(h =>
             h.Kind is HistoryKind.CampaignStarted or HistoryKind.VoyageScheduled or HistoryKind.Departed or HistoryKind.Arrived
                 or HistoryKind.SettlementDocked or HistoryKind.CargoTraded or HistoryKind.InfrastructureBuilt or HistoryKind.CrewBorn
-                or HistoryKind.EngineeringSuccession or HistoryKind.SuppliesExhausted).TakeLast(24).Select(h =>
+                or HistoryKind.EngineeringSuccession or HistoryKind.SuppliesExhausted or HistoryKind.SettlementShortage
+                or HistoryKind.SettlementRecovery or HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired).TakeLast(24).Select(h =>
                     $"Day {h.Second / 86400.0:F1} | {h.Kind}: {h.Detail}"));
     }
 
@@ -199,6 +256,7 @@ public partial class CampaignConsole : Control
             Core.BuildInfrastructure(Infrastructure.SolarArray);
             Core.RegisterBirth("child", "Rowan", "b");
             Core.TradeCargo(Cargo.Propellant, 8000);
+            string contractId = Core.AcceptDelivery("mars", Cargo.Water);
             navigation.Depart("mars");
             var outward = Core.Snapshot().Voyage!;
             Core.AdvanceTo(outward.DepartureSecond + (outward.ArrivalSecond - outward.DepartureSecond) / 2);
@@ -206,8 +264,12 @@ public partial class CampaignConsole : Control
             navigation = new CampaignNavigation(SimulationCore.Load(path));
             Core.AdvanceTo(outward.ArrivalSecond);
             Core.DockAtArrival();
+            Core.DeliverContract(contractId);
             Core.TradeCargo(Cargo.Propellant, 10000);
+            long materialBefore = Core.Snapshot().Campaign!.Settlements.Single(s => s.Id == "mars").Stock.Material;
             Core.TradeCargo(Cargo.Material, 100);
+            if (Core.Snapshot().Campaign!.Settlements.Single(s => s.Id == "mars").Stock.Material != materialBefore - 100000)
+                throw new InvalidOperationException("Market trade failed.");
             Core.TradeCargo(Cargo.Water, 1000);
             navigation.Depart("earth");
             Core.AdvanceTo(Core.Snapshot().Voyage!.ArrivalSecond);
@@ -216,8 +278,8 @@ public partial class CampaignConsole : Control
             if (end.Campaign!.PortId != "earth" || end.Crew.Length != 5 ||
                 end.History.Count(h => h.Kind == HistoryKind.SettlementDocked) != 2 ||
                 end.Economy!.Design.GenerationWatts != start.Economy!.Design.GenerationWatts + 500 ||
-                end.Campaign.Settlements.Single(s => s.Id == "mars").Stock.Material !=
-                    start.Campaign!.Settlements.Single(s => s.Id == "mars").Stock.Material - 100000)
+                end.Campaign.Contracts!.Single(x => x.Id == contractId).Status != ContractStatus.Delivered ||
+                end.Campaign.Settlements.Any(s => s.Industry!.DaysOperated <= 0))
                 throw new InvalidOperationException("Campaign continuity failed.");
             Refresh();
             GD.Print("CAMPAIGN_SMOKE_PASSED");
