@@ -45,6 +45,8 @@ public static class CampaignScenario
         core.EnableFreight();
         core.EnableEnterprises();
         core.EnableFrontier();
+        core.EnableSettlementDemographics("earth", 650, new[] { new PopulationCohort(10, 60), new PopulationCohort(25, 200, 30), new PopulationCohort(40, 200, 30), new PopulationCohort(70, 40, 10) });
+        core.EnableSettlementDemographics("mars", 260, new[] { new PopulationCohort(10, 20), new PopulationCohort(25, 80, 12), new PopulationCohort(40, 80, 12), new PopulationCohort(70, 20, 4) });
         return new CampaignNavigation(core);
     }
 }
