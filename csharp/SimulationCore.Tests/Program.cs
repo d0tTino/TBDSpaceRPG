@@ -729,4 +729,21 @@ Check(agencyFamily.Snapshot().Crew.Single(p => p.Id == "heir").Agency!.Experienc
 var corruptAgency = agencyFamily.Snapshot();
 corruptAgency.Crew[0] = corruptAgency.Crew[0] with { Agency = corruptAgency.Crew[0].Agency! with { CaptainTrust = 101 } };
 Reject<InvalidDataException>(() => SimulationCore.Restore(corruptAgency), "invalid agency snapshot rejected");
+// Equal technical competence does not imply equal willingness.
+var loyalty = SimulationCore.Create(new[] {
+    new CrewMember("a", "A", "Engineer", -25 * Year, EngineeringSkill: 30),
+    new CrewMember("b", "B", "Engineer", -25 * Year, EngineeringSkill: 30)
+}, new ConsumptionRates(1000, 2000), 1000000, 1000000, 0);
+loyalty.EnableLifeCycles();
+loyalty.DelegateMaintenance();
+loyalty.EnableCrewAgency();
+var divergentOpinions = loyalty.Snapshot();
+divergentOpinions.Crew[0] = divergentOpinions.Crew[0] with { Agency = divergentOpinions.Crew[0].Agency! with { CaptainTrust = -100 } };
+divergentOpinions.Crew[1] = divergentOpinions.Crew[1] with { Agency = divergentOpinions.Crew[1].Agency! with { CaptainTrust = 100 } };
+var divergentCrew = SimulationCore.Restore(divergentOpinions);
+loyalty.AdvanceTo(Day);
+divergentCrew.AdvanceTo(Day);
+Check(loyalty.Snapshot().Maintenance!.LeadId == "a", "equal willingness uses stable identity tie break");
+Check(divergentCrew.Snapshot().Maintenance!.LeadId == "b" && divergentCrew.Snapshot().Maintenance!.AssistantId == null,
+    "captain trust influences autonomous work selection");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
