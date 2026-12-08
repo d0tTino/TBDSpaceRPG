@@ -98,7 +98,7 @@ public sealed partial class SimulationCore
             fleet.Add(vessel);
             ports[i] = p with { Stock = p.Stock with { Material = p.Stock.Material - FreightBuildMaterialGrams,
                 Parts = p.Stock.Parts - FreightBuildPartsGrams } };
-            Record(HistoryKind.FreighterBuilt, $"{vessel.Id}: built at {p.Id}");
+            Record(HistoryKind.FreighterBuilt, $"{vessel.Id}: built at {p.Id}", new HistorySubjects(FreightId: vessel.Id));
         }
         for (int i = 0; i < fleet.Count; i++)
         {
@@ -117,7 +117,7 @@ public sealed partial class SimulationCore
                 }
                 if (v.CargoGrams == 0)
                 {
-                    Record(HistoryKind.FreightDelivered, $"{v.Id}: {v.Trip.InitialGrams / 1000} kg {cargo} delivered to {v.PortId}");
+                    Record(HistoryKind.FreightDelivered, $"{v.Id}: {v.Trip.InitialGrams / 1000} kg {cargo} delivered to {v.PortId}", new HistorySubjects(FreightId: v.Id));
                     v = v with { Stage = FreightStage.Docked, Trip = null, CompletedTrips = v.CompletedTrips + 1 };
                 }
                 fleet[i] = v;
@@ -168,7 +168,7 @@ public sealed partial class SimulationCore
                         plan.DepartureSecond, plan.ArrivalSecond, plan.DepartureFuelGrams,
                         plan.ArrivalFuelGrams, price, plan.FuelGrams);
                     fleet[i] = v with { Stage = FreightStage.Waiting, Trip = trip, CargoGrams = grams, FuelGrams = plan.FuelGrams };
-                    Record(HistoryKind.FreightBooked, $"{v.Id}: {grams / 1000} kg {cargo}, {origin.Id} -> {dest.Id}, prepaid {price} credits");
+                    Record(HistoryKind.FreightBooked, $"{v.Id}: {grams / 1000} kg {cargo}, {origin.Id} -> {dest.Id}, prepaid {price} credits", new HistorySubjects(FreightId: v.Id));
                     booked = true;
                     break;
                 }
@@ -201,7 +201,7 @@ public sealed partial class SimulationCore
             if (v.Stage == FreightStage.Waiting && v.Trip!.DepartureSecond == state.Second)
             {
                 v = v with { Stage = FreightStage.InFlight, FuelGrams = v.FuelGrams - v.Trip.DepartureFuelGrams };
-                Record(HistoryKind.FreightDeparted, v.Id);
+                Record(HistoryKind.FreightDeparted, v.Id, new HistorySubjects(FreightId: v.Id));
                 changed = true;
             }
             if (v.Stage == FreightStage.InFlight && v.Trip!.ArrivalSecond == state.Second)
@@ -209,7 +209,7 @@ public sealed partial class SimulationCore
                 var trip = v.Trip;
                 v = v with { Stage = FreightStage.Unloading, PortId = trip.Destination,
                     FuelGrams = v.FuelGrams - trip.ArrivalFuelGrams };
-                Record(HistoryKind.FreightArrived, $"{v.Id}: {trip.Destination}");
+                Record(HistoryKind.FreightArrived, $"{v.Id}: {trip.Destination}", new HistorySubjects(FreightId: v.Id));
                 int di = Array.FindIndex(ports, p => p.Id == trip.Destination);
                 var dest = ports[di];
                 long unload = Math.Min(v.CargoGrams, dest.Industry!.Capacity.Get(trip.Cargo) - dest.Stock.Get(trip.Cargo));
@@ -217,7 +217,7 @@ public sealed partial class SimulationCore
                 v = v with { CargoGrams = v.CargoGrams - unload };
                 if (v.CargoGrams == 0)
                 {
-                    Record(HistoryKind.FreightDelivered, $"{v.Id}: {trip.InitialGrams / 1000} kg {trip.Cargo} delivered to {v.PortId}");
+                    Record(HistoryKind.FreightDelivered, $"{v.Id}: {trip.InitialGrams / 1000} kg {trip.Cargo} delivered to {v.PortId}", new HistorySubjects(FreightId: v.Id));
                     v = v with { Stage = FreightStage.Docked, Trip = null, CompletedTrips = v.CompletedTrips + 1 };
                 }
                 changed = true;
