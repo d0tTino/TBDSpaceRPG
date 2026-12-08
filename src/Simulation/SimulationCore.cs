@@ -9,7 +9,7 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision, CrewAgencyEnabled, CrewConcernRaised, CrewConcernResolved, CrewRestGranted, CrewProjectCompleted, CrewPriorityChanged, CrewAmbitionChanged, CollectiveAgencyEnabled, AssociationFormed, AssociationSupportChanged, AssociationPetitionResponded, AssociationPetitionOutcome, AssociationEnded, ShipConstitutionFounded, CharterBallotOpened, CharterBallotResolved, CharterRestEnforced, CharterRationsEnforced, ResearchEnabled, LaboratoryBuilt, ResearchAssigned, ResearchPaused, TechnologyDiscovered, TechnologyInstalled, SettlementResearchEnabled, SettlementTechnologyDiscovered, SettlementTechnologyInstalled, TechnologyLicensed }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision, CrewAgencyEnabled, CrewConcernRaised, CrewConcernResolved, CrewRestGranted, CrewProjectCompleted, CrewPriorityChanged, CrewAmbitionChanged, CollectiveAgencyEnabled, AssociationFormed, AssociationSupportChanged, AssociationPetitionResponded, AssociationPetitionOutcome, AssociationEnded, ShipConstitutionFounded, CharterBallotOpened, CharterBallotResolved, CharterRestEnforced, CharterRationsEnforced, ResearchEnabled, LaboratoryBuilt, ResearchAssigned, ResearchPaused, TechnologyDiscovered, TechnologyInstalled, SettlementResearchEnabled, SettlementTechnologyDiscovered, SettlementTechnologyInstalled, TechnologyLicensed, FreightEnabled, FreighterBuilt, FreightBooked, FreightDeparted, FreightArrived, FreightDelivered }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
@@ -142,6 +142,7 @@ public sealed partial class SimulationCore
                 VoyageStage.InFlight => state.Voyage!.ArrivalSecond,
                 _ => targetSecond
             };
+            boundary = NextFreightBoundary(boundary);
             // Work is resolved on fixed world-day boundaries, not render frames.
             bool activeMaintenance = state.Maintenance != null &&
                 (state.LifeCycles != null || state.Stage is VoyageStage.Waiting or VoyageStage.InFlight);
@@ -175,8 +176,10 @@ public sealed partial class SimulationCore
                 if (state.Constitution != null) ResolveShipConstitution();
                 if (state.Research != null) ResolveResearch();
                 if (state.Campaign != null) ResolveSettlements();
+                if (state.Campaign?.Freight != null) ResolveFreightDaily();
             }
             ProcessBoundary();
+            ProcessFreightBoundaries();
             if (state.Second < targetSecond && step < wanted)
             {
                 var shortage = CurrentShortage();
