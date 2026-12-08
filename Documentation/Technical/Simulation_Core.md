@@ -595,3 +595,57 @@ ideology or cultural transmission model. Institutional inheritance is explicit;
 children do not inherit political opinions. Amendments are permanent in this
 slice; repeal and replacement procedures, elections, constitutional offices,
 and judicial disputes remain future work.
+
+## Research and technological capability
+
+New campaigns enable a technology archive after the habitat economy. Older
+saves lacking Research retain earlier behavior. Building a laboratory costs
+50 kg of construction material. The player assigns one adult specialist
+(engineering skill >= 60, fatigue below 40, no protected leave), or pauses
+the project without losing progress. An explicit maintenance order takes
+precedence; autonomous staffing, aggregate production and mentorship respect
+the qualified researcher reservation. This is a dedicated assignment rather
+than a detailed research shift or fatigue model. A reserved researcher can
+remain assigned even when the lab lacks power, material or system condition;
+pause the project to release them.
+
+Research receives up to its required 200 W from surplus power after essential
+systems and the ordinary production priority. Work accrues in exact seconds
+only at full research power, with system condition >= 6000 basis points and
+sufficient material. The workshop may consume stock beyond the remaining
+material requirement of the currently powered research project; reserving
+that requirement makes shared material allocation independent of step size.
+Prototype material is transferred into retained construction mass, not
+discarded or created. Discovery is recorded at the next daily boundary
+after the required progress is reached. Research power is reserved until
+the daily review even if a project has finished or lacks material, consistent
+with the existing allocated-energy ledger.
+
+Initial technology catalog (provisional game balance):
+- Precision fabrication: 30 full research days, 500 g/day material, 20 kg
+  installation; improves nominal workshop production by 25%.
+- Advanced recycling: requires discovered precision fabrication, 60 full
+  research days, 750 g/day material, 30 kg installation; adds three percentage
+  points to nominal recovery efficiency (maximum 98%).
+
+Discovery and installation are separate. Both require a functioning shared
+system and installation requires an available qualified adult. Installed
+benefits operate only while system condition is >= 6000 and at least one
+adult with engineering >= 60 is not on protected leave. Losing the last
+qualified adult through retirement, death or other unavailability suspends
+benefits but does not delete discoveries or installed hardware. Restoring
+expertise and system condition restores capability without rediscovery.
+This is deliberately a shared-condition and qualification abstraction, not
+independent laboratory wear, detailed scientific disciplines, actual physical
+manufacturing recipes, or a fully simulated education/industrial economy.
+
+The campaign exposes laboratory construction, research assignment,
+pause/resume, installation, and operational status. Technology arcs use
+typed project IDs and actual researcher assignment records; an assignment
+does not prove individual authorship of every discovery. The Director
+identifies installed but suspended capability and links to its history.
+Tests cover exact progress, power and resource limits, time partitioning,
+deployment, conservation, retirement-driven regression, and restoration.
+The headless campaign smoke exercises discovery and installation across a
+mid-project save/reload. No technology trading, independent station research,
+arbitrary inventions, or live language-model research is implemented yet.
