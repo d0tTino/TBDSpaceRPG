@@ -23,9 +23,9 @@ public sealed partial class SimulationCore
     {
         var c = state.Campaign ?? throw new InvalidOperationException("No campaign.");
         var p = c.Settlements.SingleOrDefault(x => x.Id == portId);
-        if (p?.Industry == null || p.Demographics != null || cohorts == null)
+        if (p?.Industry == null || p.Demographics != null || !ValidCohorts(cohorts))
             throw new InvalidOperationException("Select an industrial settlement without demographics.");
-        var copy = cohorts.ToArray();
+        var copy = cohorts!.ToArray();
         var next = p with { Demographics = new SettlementDemographics(state.Second, p.Industry.Population,
             housing, Math.Max(1, copy.Where(x => x.Age >= 18 && x.Age < 65).Sum(x => x.Count)), copy,
             LastReviewSecond: state.Second) };
