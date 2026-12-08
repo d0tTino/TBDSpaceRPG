@@ -180,8 +180,20 @@ namespace OrbitalMechanics
             if (first.semiMajorAxis == second.semiMajorAxis)
                 throw new ArgumentException("A transfer requires distinct orbital radii.");
 
-            return new TransferMission(first.semiMajorAxis, second.semiMajorAxis,
+            return PlanCircularTransfer(first.semiMajorAxis, second.semiMajorAxis,
                 first.gravitationalParameter, AngleAt(first, epochSeconds), AngleAt(second, epochSeconds));
+        }
+
+        public static TransferMission PlanCircularTransfer(double originRadius, double destinationRadius,
+            double centralMu, double originAngle, double destinationAngle)
+        {
+            if (!TransferMission.Finite(originRadius) || originRadius <= 0 ||
+                !TransferMission.Finite(destinationRadius) || destinationRadius <= 0 ||
+                originRadius == destinationRadius || !TransferMission.Finite(centralMu) ||
+                centralMu <= 0 || !TransferMission.Finite(originAngle) ||
+                !TransferMission.Finite(destinationAngle))
+                throw new ArgumentException("Finite positive distinct radii and valid phases are required.");
+            return new TransferMission(originRadius, destinationRadius, centralMu, originAngle, destinationAngle);
         }
 
         private static void ValidateCircular(KeplerOrbit orbit)
