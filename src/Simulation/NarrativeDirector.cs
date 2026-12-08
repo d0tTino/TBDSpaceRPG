@@ -166,6 +166,15 @@ public sealed partial class SimulationCore
                     : "If ratified, reduced rations are allowed only while normal-ration food runway is below 30 days. Daily review restores normal rations when the exception ends.",
                 new[] { proof });
         }
+        foreach (var entry in s.Research?.Knowledge ?? Array.Empty<TechnologyRecord>())
+        {
+            if (entry.InstalledSecond == null || TechnologyOperational(s, entry.Technology)) continue;
+            string id = "technology:" + entry.Technology;
+            var proof = Fact(id, $"{entry.Technology} is installed; recycler condition {s.Maintenance!.ConditionBasisPoints / 100m:F1}%; qualified available adults {s.Crew.Count(p => p.LifeStage == LifeStage.Adult && p.EngineeringSkill >= 60 && !Protected(p))}.");
+            Add(id, 84, "Knowledge without capability",
+                "The discovery is preserved, but the installed equipment no longer provides its benefit. Restore system condition and retain qualified adult expertise.",
+                new[] { proof });
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -237,7 +246,7 @@ public sealed partial class SimulationCore
             HistoryKind.CrewRetired or HistoryKind.EngineeringSuccession or HistoryKind.CrewBondFormed or
             HistoryKind.CrewConflict or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
             HistoryKind.ContractDelivered or HistoryKind.ContractExpired or HistoryKind.CrewConcernRaised or
-            HistoryKind.CrewConcernResolved or HistoryKind.CrewProjectCompleted or HistoryKind.CrewAmbitionChanged or HistoryKind.CharterBallotResolved).TakeLast(5).Reverse())
+            HistoryKind.CrewConcernResolved or HistoryKind.CrewProjectCompleted or HistoryKind.CrewAmbitionChanged or HistoryKind.CharterBallotResolved or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled).TakeLast(5).Reverse())
         {
             string id = "history:" + entry.Sequence.ToString(CultureInfo.InvariantCulture);
             var proof = Fact(id, Invariant($"Recorded day {entry.Second / 86400.0:F2}: {entry.Kind}: {entry.Detail}"));
@@ -252,6 +261,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("technology:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("charter:", StringComparison.Ordinal))
                 return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("association:", StringComparison.Ordinal))
