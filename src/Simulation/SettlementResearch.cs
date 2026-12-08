@@ -12,8 +12,9 @@ public sealed record LicenseOffer(string PortId, Technology Technology, bool Shi
 
 public sealed partial class SimulationCore
 {
-    private static Settlement CloneSettlement(Settlement p) => p.Research == null ? p :
-        p with { Research = p.Research with { Knowledge = p.Research.Knowledge.ToArray() } };
+    private static Settlement CloneSettlement(Settlement p) => p with {
+        Research = p.Research == null ? null : p.Research with { Knowledge = p.Research.Knowledge.ToArray() },
+        Demographics = p.Demographics == null ? null : p.Demographics with { Cohorts = p.Demographics.Cohorts.ToArray() } };
 
     public void EnableSettlementResearch(string portId, int researchScale, long dailyMaterialGrams)
     {
@@ -31,11 +32,11 @@ public sealed partial class SimulationCore
 
     public static bool StationTechnologyOperational(Settlement p, Technology technology) =>
         p.Research?.Knowledge.Any(k => k.Technology == technology && k.InstalledSecond != null) == true &&
-        p.Industry != null && p.Industry.Population > 0;
+        p.Industry != null && p.Industry.Population > 0 && SkilledPopulation(p) > 0;
 
     private static long StationProduction(Settlement p, Cargo cargo)
     {
-        long nominal = p.Industry!.ProductionPerDay.Get(cargo);
+        long nominal = DemographicOutput(p, p.Industry!.ProductionPerDay.Get(cargo));
         return cargo == Cargo.Parts && StationTechnologyOperational(p, Technology.PrecisionFabrication)
             ? nominal * 5 / 4 : nominal;
     }
@@ -44,7 +45,7 @@ public sealed partial class SimulationCore
     // Civilian reserves take priority. Industrial output is still aggregate.
     private Settlement ResolveStationResearch(Settlement p)
     {
-        if (p.Research is not { } r || p.Industry is not { } i) return p;
+        if (p.Research is not { } r || p.Industry is not { } i || SkilledPopulation(p) == 0) return p;
         if (p.Governance is { ConfidenceEmergency: true } ||
             (i.ShortageMask & ((1 << (int)Cargo.Food) | (1 << (int)Cargo.Water))) != 0) return p;
         var knowledge = r.Knowledge.ToArray();
@@ -95,7 +96,7 @@ public sealed partial class SimulationCore
         var c = state.Campaign;
         if (c == null || !c.Docked || state.Research == null) return Array.Empty<LicenseOffer>();
         var p = c.Settlements.Single(x => x.Id == c.PortId);
-        if (p.Research == null || p.Governance is { ConfidenceEmergency: true } ||
+        if (p.Research == null || p.Industry?.Population == 0 || p.Governance is { ConfidenceEmergency: true } ||
             p.Governance?.ShipReputation <= -20) return Array.Empty<LicenseOffer>();
         var offers = new System.Collections.Generic.List<LicenseOffer>();
         foreach (var t in Enum.GetValues<Technology>())
