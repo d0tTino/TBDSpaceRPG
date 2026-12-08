@@ -71,6 +71,14 @@ jobs:
           grep -F HABITAT_ECONOMY_SMOKE_PASSED habitat-economy-smoke.log
           if grep -E '(^ERROR:|SCRIPT ERROR:)' habitat-economy-smoke.log; then exit 1; fi
 
+      - name: Launch persistent campaign round trip
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s ./godot/godot --headless --path Godot res://Scenes/Campaign.tscn -- --campaign-smoke 2>&1 | tee campaign-smoke.log
+          grep -F CAMPAIGN_SMOKE_PASSED campaign-smoke.log
+          if grep -E '(^ERROR:|SCRIPT ERROR:)' campaign-smoke.log; then exit 1; fi
+
   dotnet-build:
     runs-on: ubuntu-latest
     steps:
