@@ -1,6 +1,6 @@
 # Mission Design Laboratory
 
-An independent astrodynamics prototype for TBD Space RPG. It extends the mission-planning direction of the existing Godot orbital mechanics code without changing the engine's coordinate or time conventions.
+An astrodynamics prototype and reference implementation for TBD Space RPG. The Godot orbital mechanics layer now implements the same transfer model.
 
 ## Run
 
@@ -24,4 +24,40 @@ At the default Earth-Mars parameters: approximately 258.87 days in flight, 5.594
 
 ## Scope and limitations
 
-This is a simplified two-body Hohmann model, not an ephemeris or full mission optimizer. No inclination changes, eccentric planetary orbits, finite burn durations, planetary escape/capture, flybys, dry mass constraints or propellant reserves are modeled. The phase is supplied by the user, not retrieved from real planetary ephemerides. The existing C# OrbitPlanner remains unchanged; integration with the Godot simulation is a separate engineering task. This laboratory establishes a numerical reference and user-facing prototype before changing game physics.
+This is a simplified two-body Hohmann model, not an ephemeris or full mission optimizer. No inclination changes, eccentric planetary orbits, finite burn durations, planetary escape/capture, flybys, dry mass constraints or propellant reserves are modeled. The phase is supplied by the user, not retrieved from real planetary ephemerides. The C# planner accepts circular XY-plane orbits around a shared central body only. It requires equal gravitational parameters, but callers must ensure the bodies really share the same center and epoch. The browser is a reference implementation, not a direct Godot UI. No game scene or crew resource system is wired automatically.
+
+## Godot mission integration
+
+```csharp
+var mission = new OrbitPlanner().PlanMission(origin, destination, epochSeconds);
+follower.SetMission(mission, simulationSecondsPerSecond: 86400,
+    worldUnitsPerDistanceUnit: 1.0 / 149597870.7);
+```
+
+This example assumes source orbit radii are in kilometers and uses one world unit
+per astronomical unit, with one simulation day per real second. Do not use that
+scale for differently configured orbits. The mission follower must be in the
+scene tree, and other bodies must use the same time origin, rate and scale.
+
+The planner captures source orbital phases at the specified epoch. The mission
+is immutable and exposes its waiting, in-flight and arrived stages, departure
+and arrival impulses, flight time and next launch opportunity. Its position
+coasts with the origin before launch, follows the transfer ellipse during
+flight, and coasts with the destination after rendezvous. The compatibility
+`PlanTransfer` method returns an orbit with time zero at departure, not at
+the planning epoch.
+
+For a shared simulation clock, pass zero as the simulation rate and call
+`SeekMission(elapsedSeconds)` from that clock. The elapsed time is relative to
+the planning epoch, not wall-clock time. For a fuel estimate in kilograms with
+source orbits in kilometers, use `mission.PropellantMass(wetMassKg, ispSeconds, 1000)`.
+The result is ideal propellant expenditure only; no inventory is deducted.
+
+The shared Kepler orbit implementation now uses the focus-relative ellipse
+coordinates and a bounded anomaly solver. This changes previously incorrect
+eccentric orbit positions. Only elliptic orbits are supported.
+
+Godot regression coverage lives in
+`Godot.Tests/test/src/TransferMissionTests.cs`. Run `npm run test:godot` with
+the repository's Godot executable and .NET SDK available. The browser
+reference values serve as cross-language regression targets.
