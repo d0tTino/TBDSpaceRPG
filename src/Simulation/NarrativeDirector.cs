@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace SpaceRpg.Simulation;
 
-public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract }
+public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract, GrantCrewRest, RestoreNormalRations }
 public sealed record DirectorFact(string Id, string Text);
 public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null,
     string? Preview = null);
@@ -67,6 +67,8 @@ public sealed partial class SimulationCore
                     }
                     if (choice.Kind == DirectorActionKind.DeliverContract)
                         effects.Add("Completes the active contract and transfers its cargo.");
+                    if (choice.Kind == DirectorActionKind.GrantCrewRest)
+                        effects.Add("Reserves seven rest shifts and releases incompatible maintenance orders. Trust changes only after rest occurs.");
                     if (effects.Count == 0) effects.Add("Changes policy or staffing; future outcomes depend on simulation conditions.");
                     valid.Add(choice with { Preview = string.Join(" ", effects) });
                 }
@@ -114,6 +116,23 @@ public sealed partial class SimulationCore
                     "The chief engineer is approaching retirement. Review the current generation's educational and succession records.",
                     new[] { age, lineage });
             }
+        }
+        foreach (var person in s.Crew.Where(c => c.IsAlive && c.Agency is { Concern: not CrewConcern.None })
+            .OrderBy(c => c.Id, StringComparer.Ordinal))
+        {
+            var agency = person.Agency!;
+            string id = "concern:" + person.Id;
+            var proof = Fact(id, Invariant($"{person.Name} ({person.Id}): {agency.Concern}; captain trust {agency.CaptainTrust}; fatigue {person.Fatigue}/100; raised day {agency.ConcernSinceSecond / 86400}; protected rest {agency.ProtectedRestDays} shifts; recorded overwork days {agency.OverworkedDays}; reduced-ration days {agency.ReducedRationDays}."));
+            var choices = new List<DirectorChoice>();
+            if (agency.Concern == CrewConcern.Overwork && agency.ProtectedRestDays == 0 && person.LifeStage == LifeStage.Adult)
+                choices.Add(new("rest", "Grant seven protected rest shifts", DirectorActionKind.GrantCrewRest, person.Id));
+            if (agency.Concern == CrewConcern.Rations && s.Rations == RationPolicy.Reduced)
+                choices.Add(new("normal", "Restore normal rations", DirectorActionKind.RestoreNormalRations));
+            Add(id, 88, person.Name + " raises a concern",
+                agency.Concern == CrewConcern.Overwork
+                    ? "Repeated exhausting captain-ordered work has raised a personal concern. Protected rest releases the resident from maintenance and mentorship; recovery takes time."
+                    : "Sustained reduced rations have raised a personal concern. Restoring normal rations may help, but review the ship's supply runway.",
+                new[] { proof, resources }, choices.ToArray());
         }
         if (s.Campaign is { } campaign)
         {
@@ -185,7 +204,8 @@ public sealed partial class SimulationCore
         foreach (var entry in s.History.Where(h => h.Kind is HistoryKind.CrewBorn or HistoryKind.CrewDied or
             HistoryKind.CrewRetired or HistoryKind.EngineeringSuccession or HistoryKind.CrewBondFormed or
             HistoryKind.CrewConflict or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
-            HistoryKind.ContractDelivered or HistoryKind.ContractExpired).TakeLast(5).Reverse())
+            HistoryKind.ContractDelivered or HistoryKind.ContractExpired or HistoryKind.CrewConcernRaised or
+            HistoryKind.CrewConcernResolved or HistoryKind.CrewProjectCompleted or HistoryKind.CrewAmbitionChanged).TakeLast(5).Reverse())
         {
             string id = "history:" + entry.Sequence.ToString(CultureInfo.InvariantCulture);
             var proof = Fact(id, Invariant($"Recorded day {entry.Second / 86400.0:F2}: {entry.Kind}: {entry.Detail}"));
@@ -200,6 +220,11 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("concern:", StringComparison.Ordinal))
+            {
+                string id = CrewArcId(e.Id["concern:".Length..]);
+                return arcById.ContainsKey(id) ? new[] { id } : Array.Empty<string>();
+            }
             if (e.Id.StartsWith("contract:", StringComparison.Ordinal))
             {
                 string id = ContractArcId(e.Id["contract:".Length..]);
@@ -234,6 +259,8 @@ public sealed partial class SimulationCore
         switch (choice.Kind)
         {
             case DirectorActionKind.ReducedRations: SetRations(RationPolicy.Reduced); break;
+            case DirectorActionKind.RestoreNormalRations: SetRations(RationPolicy.Normal); break;
+            case DirectorActionKind.GrantCrewRest: GrantCrewRest(choice.Target!); break;
             case DirectorActionKind.WaterFirst: SetPowerPolicy(PowerPolicy.WaterFirst); break;
             case DirectorActionKind.FoodFirst: SetPowerPolicy(PowerPolicy.FoodFirst); break;
             case DirectorActionKind.DelegateMaintenance: DelegateMaintenance(); break;
