@@ -350,3 +350,51 @@ reputation and persistent diplomatic records. Culture and governance are
 still aggregate fixed charters; there are no elections, migration,
 political actors, treaties, autonomous fleets, technology trees, or AI
 Director. No graphical human playtest has been performed.
+
+## Grounded Narrative Director
+
+The campaign now contains an offline, deterministic narrative interpreter.
+GetDirectorBrief returns a revision, simulation time, evidence facts and
+prioritized encounters. It derives current supply risk, recycler condition,
+approaching engineering retirement, civic stress, funded offers, active
+delivery obligations and strained diplomacy from the actual state. Recent
+significant history entries are explicitly labeled historical, rather than
+reasserted as current conditions. Contract encounters can connect ship
+inventory, supply risk and civic pressure to a real delivery request.
+The templates deliberately avoid inventing dialogue, character motives,
+unrecorded events or promises about future conditions.
+
+The brief is read-only. Each choice refers to a predefined simulation
+capability and is dry-run on a snapshot to verify current eligibility.
+ExecuteDirectorChoice accepts only the revision, encounter ID and choice ID,
+regenerates the brief, validates that the choice is still available, invokes
+the existing command and records a DirectorDecision event. The revision
+is a SHA-256 digest of the complete serialized snapshot; changes to state
+or history invalidate previous choices. It is a freshness token, not
+authentication or a cryptographic trust boundary. There is no AI authority
+to create currency, rewrite history or inject arbitrary game commands.
+
+The Godot campaign presents the first twelve prioritized encounters, their
+evidence and validated action buttons. It can export camelCase briefing
+JSON to user://director-brief.json. The existing Node AI Director service
+now exposes POST /briefing, accepts bounded JSON with explicit fact and
+encounter IDs, validates evidence references and returns a deterministic
+ranking of those IDs with the revision. The obsolete echo /command route
+returns HTTP 410. The server does not alter world state. For example, start
+the service with node servers/aidirector/index.cjs, then POST the exported
+file to its configured port and save the response as director-ranking.json
+in the Godot user directory. Use the campaign's Import presentation ranking
+button. The core rejects stale responses, unknown/duplicate IDs and preserves
+all original encounters; critical survival warnings remain first. The
+interface discards imported ranking when the world changes. The game
+works without the server, network or model credentials.
+
+This is the authority and evidence layer for a future generative presenter,
+not a live LLM implementation. No external model is called and there is
+no automatic remote exchange or prose generation. An optional presenter
+currently may reorder existing encounters only, not alter their content.
+Narrative templates, salience and action catalog are provisional. The
+campaign is still a management console rather than a fully graphical
+roleplaying experience. Tests exercise evidence resolution, read-only
+briefing, stale/forged choices, real escrow and policy decisions, export and
+import validation, and the Godot round trip through Director actions.
