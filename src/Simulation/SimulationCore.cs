@@ -9,7 +9,7 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
@@ -48,7 +48,7 @@ public sealed record WorldState(
     int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
     ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
     VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History,
-    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null)
+    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null, CampaignState? Campaign = null)
 {
     public decimal FoodGrams => FoodUnits / 86400m;
     public decimal WaterGrams => WaterUnits / 86400m;
@@ -79,7 +79,7 @@ public sealed partial class SimulationCore
     {
         Validate(snapshot);
         state = snapshot with { Crew = snapshot.Crew.ToArray(), History = Array.Empty<HistoryEvent>(),
-            Maintenance = CloneMaintenance(snapshot.Maintenance) };
+            Maintenance = CloneMaintenance(snapshot.Maintenance), Campaign = CloneCampaign(snapshot.Campaign) };
         history = new List<HistoryEvent>(snapshot.History);
     }
 
@@ -94,7 +94,7 @@ public sealed partial class SimulationCore
 
     public static SimulationCore Restore(WorldState snapshot) => new(snapshot);
     public WorldState Snapshot() => state with { Crew = state.Crew.ToArray(), History = history.ToArray(),
-        Maintenance = CloneMaintenance(state.Maintenance) };
+        Maintenance = CloneMaintenance(state.Maintenance), Campaign = CloneCampaign(state.Campaign) };
 
     private static long ToUnits(long grams)
     {
@@ -113,6 +113,7 @@ public sealed partial class SimulationCore
             departureFuelGrams < 0 || arrivalFuelGrams < 0)
             throw new ArgumentException("Invalid voyage parameters.");
         ValidateTransfer(transfer);
+        ValidateCampaignDeparture(destination, transfer);
         if (checked(departureFuelGrams + arrivalFuelGrams) > state.FuelGrams)
             throw new InvalidOperationException("Insufficient propellant for both burns.");
 
@@ -120,7 +121,8 @@ public sealed partial class SimulationCore
         long arrival = checked(departure + flightSeconds);
         var voyage = new VoyageSchedule(destination, state.Second, departure, arrival,
             departureFuelGrams, arrivalFuelGrams, transfer);
-        state = state with { Voyage = voyage, Stage = VoyageStage.Waiting };
+        state = state with { Voyage = voyage, Stage = VoyageStage.Waiting,
+            Campaign = state.Campaign is { } campaign ? campaign with { Docked = false } : null };
         Record(HistoryKind.VoyageScheduled, destination);
         ProcessBoundary();
     }
@@ -444,6 +446,7 @@ public sealed partial class SimulationCore
 
     public void Resupply(long foodGrams, long waterGrams, long fuelGrams)
     {
+        if (state.Campaign != null) throw new InvalidOperationException("Campaign supplies must be acquired through settlement trade.");
         if (foodGrams < 0 || waterGrams < 0 || fuelGrams < 0 ||
             (foodGrams == 0 && waterGrams == 0 && fuelGrams == 0))
             throw new ArgumentException("Supply quantities must be nonnegative and nonempty.");
@@ -553,6 +556,7 @@ public sealed partial class SimulationCore
 
         ValidateLifeCycles(s, ids);
         ValidateEconomy(s);
+        ValidateCampaign(s);
         long living = s.Crew.LongCount(c => c.IsAlive);
         // Check the normal rate too, so switching policies cannot overflow.
         _ = checked(s.Rates.FoodGramsPerPersonDay * s.Crew.LongLength);
