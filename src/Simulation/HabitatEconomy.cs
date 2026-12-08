@@ -149,7 +149,7 @@ public sealed partial class SimulationCore
         long food = (long)(state.FoodUnits + (decimal)produced - consumed);
         decimal recovered = (decimal)f.WaterRecovery * seconds;
         long water = (long)(state.WaterUnits - (decimal)f.WaterDemand * seconds + recovered);
-        long parts = (long)Math.Min(e.MaterialUnits, Math.Min((decimal)f.PartsProduction * seconds,
+        long parts = (long)Math.Min(WorkshopMaterialAvailable(f), Math.Min((decimal)f.PartsProduction * seconds,
             ToUnits(d.PartsCapacityGrams) - e.PartsUnits));
         decimal energy = (decimal)(f.EssentialWatts + f.FoodWatts + f.RecyclerWatts + f.WorkshopWatts + f.ResearchWatts) * seconds;
         state = state with { FoodUnits = food, WaterUnits = water, Economy = e with
