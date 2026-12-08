@@ -13,6 +13,7 @@ public sealed record DirectorFact(string Id, string Text);
 public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null);
 public sealed record DirectorEncounter(string Id, int Priority, string Title, string Summary, string[] EvidenceIds, DirectorChoice[] Choices);
 public sealed record DirectorBrief(string Revision, long Second, DirectorFact[] Facts, DirectorEncounter[] Encounters);
+public sealed record DirectorPresentation(string Revision, string[] RankedIds);
 
 public sealed partial class SimulationCore
 {
@@ -197,6 +198,18 @@ public sealed partial class SimulationCore
             ?? throw new InvalidOperationException("This narrative choice is not currently available.");
         ApplyDirectorChoice(choice);
         Record(HistoryKind.DirectorDecision, $"{encounterId}: {choiceId}");
+    }
+
+    public static DirectorEncounter[] ReadDirectorPresentation(DirectorBrief brief, string json)
+    {
+        if (json == null || json.Length > 2 * 1024 * 1024) throw new ArgumentException("Invalid presentation size.");
+        var presentation = JsonSerializer.Deserialize<DirectorPresentation>(json, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        });
+        if (presentation == null || presentation.Revision != brief.Revision || presentation.RankedIds == null)
+            throw new InvalidOperationException("Presentation does not match the current briefing.");
+        return RankDirectorEncounters(brief, presentation.RankedIds);
     }
 
     // Optional presenter boundary: external ranking can reorder existing IDs
