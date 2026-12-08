@@ -126,7 +126,11 @@ public sealed partial class SimulationCore
             Frontier = f with { Stage = ColonyStage.Founded } } };
         EnableSettlementGovernance(outpost.Id, CivicCharter.CooperativeCouncil);
         EnableSettlementResearch(outpost.Id, 20, 500);
-        if (e.Migrants != null) EnableSettlementDemographics(outpost.Id, 12, e.Migrants);
+        if (e.Migrants != null)
+        {
+            EnableSettlementDemographics(outpost.Id, 12, e.Migrants);
+            if (c.Settlements.Any(p => p.Works != null)) EnableSettlementWorks(outpost.Id);
+        }
         c = state.Campaign!;
         if (c.Enterprises != null)
         {
