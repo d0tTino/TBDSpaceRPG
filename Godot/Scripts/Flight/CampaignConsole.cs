@@ -438,6 +438,23 @@ public partial class CampaignConsole : Control
             if (!crew.Text.Contains("Ambition") ||
                 !narrativeArcs.Single(a => a.Id == "life:a").Milestones.Any(m => m.Text.Contains("CrewRestGranted")))
                 throw new InvalidOperationException("Crew agency presentation failed.");
+            navigation = CampaignScenario.Create();
+            Core.SetRations(RationPolicy.Reduced);
+            Core.AdvanceTo(7 * SimulationCore.SecondsPerDay);
+            var collective = Core.Snapshot().Associations!.Single(a => a.Issue == CrewConcern.Rations);
+            Refresh();
+            if (!crew.Text.Contains("CREW ASSOCIATIONS") || collective.Supporters.Length != 4)
+                throw new InvalidOperationException("Collective agency presentation failed.");
+            var groupBrief = Core.GetDirectorBrief();
+            Core.ExecuteDirectorChoice(groupBrief.Revision, "association:" + collective.Id, "accept");
+            Core.Save(path);
+            navigation = new CampaignNavigation(SimulationCore.Load(path));
+            Core.AdvanceTo(14 * SimulationCore.SecondsPerDay);
+            Refresh();
+            var resolvedGroup = Core.Snapshot().Associations!.Single(a => a.Id == collective.Id);
+            if (resolvedGroup.Petition != PetitionStatus.Fulfilled || resolvedGroup.Participants.Length != 4 ||
+                narrativeArcs.Single(a => a.Id == "association:" + collective.Id).Status != NarrativeArcStatus.Completed)
+                throw new InvalidOperationException("Collective petition continuity failed.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
