@@ -55,6 +55,14 @@ jobs:
           grep -F VOYAGE_SMOKE_PASSED voyage-smoke.log
           if grep -E '(^ERROR:|SCRIPT ERROR:)' voyage-smoke.log; then exit 1; fi
 
+      - name: Launch generational habitat scene
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s ./godot/godot --headless --path Godot res://Scenes/CrewHistoryLab.tscn -- --crew-history-smoke 2>&1 | tee crew-history-smoke.log
+          grep -F CREW_HISTORY_SMOKE_PASSED crew-history-smoke.log
+          if grep -E '(^ERROR:|SCRIPT ERROR:)' crew-history-smoke.log; then exit 1; fi
+
   dotnet-build:
     runs-on: ubuntu-latest
     steps:
