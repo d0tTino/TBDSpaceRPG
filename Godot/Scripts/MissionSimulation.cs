@@ -27,7 +27,7 @@ public sealed class MissionSimulation
         return checked((long)Math.Ceiling(wetMass * fraction));
     }
 
-    private static (long departure, long arrival) Burns(TransferParameters p, TransferMission mission)
+    internal static (long departure, long arrival) Burns(TransferParameters p, TransferMission mission)
     {
         if (p.WetMassGrams <= 0 || !double.IsFinite(p.SpecificImpulseSeconds) ||
             p.SpecificImpulseSeconds <= 0)
