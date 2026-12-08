@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace SpaceRpg.Simulation;
 
-public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract, GrantCrewRest, RestoreNormalRations }
+public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract, GrantCrewRest, RestoreNormalRations, AcceptAssociationPetition, DeclineAssociationPetition }
 public sealed record DirectorFact(string Id, string Text);
 public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null,
     string? Preview = null);
@@ -69,6 +69,10 @@ public sealed partial class SimulationCore
                         effects.Add("Completes the active contract and transfers its cargo.");
                     if (choice.Kind == DirectorActionKind.GrantCrewRest)
                         effects.Add("Reserves seven rest shifts and releases incompatible maintenance orders. Trust changes only after rest occurs.");
+                    if (choice.Kind == DirectorActionKind.AcceptAssociationPetition)
+                        effects.Add("Applies collective relief to the current signatories; the petition remains under review until recovery or failure.");
+                    if (choice.Kind == DirectorActionKind.DeclineAssociationPetition)
+                        effects.Add("Each signatory loses five captain-trust points (bounded at -100). No material relief is provided.");
                     if (effects.Count == 0) effects.Add("Changes policy or staffing; future outcomes depend on simulation conditions.");
                     valid.Add(choice with { Preview = string.Join(" ", effects) });
                 }
@@ -133,6 +137,24 @@ public sealed partial class SimulationCore
                     ? "Repeated exhausting captain-ordered work has raised a personal concern. Protected rest releases the resident from maintenance and mentorship; recovery takes time."
                     : "Sustained reduced rations have raised a personal concern. Restoring normal rations may help, but review the ship's supply runway.",
                 new[] { proof, resources }, choices.ToArray());
+        }
+        foreach (var a in (s.Associations ?? Array.Empty<CrewAssociation>()).Where(a => a.EndedSecond == null)
+            .OrderBy(a => a.Id, StringComparer.Ordinal))
+        {
+            string id = "association:" + a.Id;
+            var members = s.Crew.Where(p => a.Supporters.Contains(p.Id)).OrderBy(p => p.Id, StringComparer.Ordinal);
+            var proof = Fact(id, $"{a.Issue} association; petition {a.Petition}; supporters: " +
+                string.Join("; ", members.Select(p => $"{p.Name} ({p.Id}), trust {p.Agency!.CaptainTrust}")) +
+                $"; original founders {a.Founders.Length}; historical participants {a.Participants.Length}.");
+            var choices = a.Petition == PetitionStatus.Open
+                ? new[] {
+                    new DirectorChoice("accept", a.Issue == CrewConcern.Rations ? "Accept: restore normal rations" :
+                        "Accept: grant protected rest to eligible signatories", DirectorActionKind.AcceptAssociationPetition, a.Id),
+                    new DirectorChoice("decline", "Decline collective petition", DirectorActionKind.DeclineAssociationPetition, a.Id)
+                } : Array.Empty<DirectorChoice>();
+            Add(id, 92, "Crew members organize around " + a.Issue,
+                "An association formed from actual shared concerns. A response affects its signatories; acceptance is evaluated against subsequent recovery. " +
+                "Review the ship's resource and labor constraints before committing.", new[] { proof, resources }, choices);
         }
         if (s.Campaign is { } campaign)
         {
@@ -220,6 +242,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("association:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("concern:", StringComparison.Ordinal))
             {
                 string id = CrewArcId(e.Id["concern:".Length..]);
@@ -261,6 +285,8 @@ public sealed partial class SimulationCore
             case DirectorActionKind.ReducedRations: SetRations(RationPolicy.Reduced); break;
             case DirectorActionKind.RestoreNormalRations: SetRations(RationPolicy.Normal); break;
             case DirectorActionKind.GrantCrewRest: GrantCrewRest(choice.Target!); break;
+            case DirectorActionKind.AcceptAssociationPetition: RespondToAssociation(choice.Target!, true); break;
+            case DirectorActionKind.DeclineAssociationPetition: RespondToAssociation(choice.Target!, false); break;
             case DirectorActionKind.WaterFirst: SetPowerPolicy(PowerPolicy.WaterFirst); break;
             case DirectorActionKind.FoodFirst: SetPowerPolicy(PowerPolicy.FoodFirst); break;
             case DirectorActionKind.DelegateMaintenance: DelegateMaintenance(); break;
