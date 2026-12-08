@@ -190,6 +190,7 @@ public sealed partial class SimulationCore
     // External delivery is an explicit scenario command, not free production.
     public void StockEconomy(long precursorGrams, long materialGrams)
     {
+        if (state.Campaign != null) throw new InvalidOperationException("Campaign supplies must be acquired through settlement trade.");
         var e = state.Economy ?? throw new InvalidOperationException("No habitat economy.");
         if (precursorGrams < 0 || materialGrams < 0 || (precursorGrams == 0 && materialGrams == 0))
             throw new ArgumentException("Supply quantities must be nonnegative and nonempty.");
