@@ -889,3 +889,58 @@ accidents, colonization competition, independent enterprise sponsorship,
 additional habitat expansion, descent to the surface, or colony failure
 and abandonment. Rates and requirements are provisional scenario balance.
 The shared clock still stops if the player ship is blocked.
+
+## Settlement demographics and skilled workforce
+
+Demographics are optional per settlement. Legacy settlements without cohorts
+retain their original static populations and production. New Earth and Mars
+campaign stations start with their existing population totals (500 and 200)
+distributed into child, working-age and retired cohorts, with housing limits
+of 650 and 260 respectively. The original working population establishes a
+reference staffing level for installed industry. Actual daily output is
+nominal output times the lesser of actual/reference working population and
+one. Births cannot create machinery by themselves. Resident food and water
+demand still depends on total population, while technological research,
+installation and installed technology effects require at least one skilled
+working-age resident. Skill loss suspends capability without deleting knowledge.
+
+Cohorts age by one year on the first daily review at or after each 365-day
+anniversary of demographic activation; working ages are 18–64, and the
+age-limit death occurs at 85. An annual healthy-reserve review permits a
+deterministic birth rate of four per 100 residents aged 18–45, retaining the
+fractional remainder but not births prevented by housing capacity. Any actual
+essential shortage during the review period suppresses new fertility credit.
+One untrained working-age resident can gain a qualification at a healthy
+annual review if another trained working-age resident exists and 1 kg of
+training material can be consumed above a protected reserve. There is no
+training without a mentor. The model has no sex or household pairing;
+fertility rates, age limit and training rate are provisional abstractions.
+
+Essential shortages accumulate population-weighted exposure on each day of
+actual unmet food or water demand. Every 120 person-days of exposure results
+in one death, with older cohorts affected first and untrained residents
+selected first within the cohort. This is a deterministic stress model, not
+a real-world mortality estimate; shortage severity is binary and no exposure
+is gained from merely low reserves. Births, deaths, and training are retained
+in typed history. Population reconciles to initial residents plus births
+minus deaths and emigrants. Complete depopulation preserves the settlement
+registry and history but stops resident demand, industrial output, research,
+new delivery offers, new freight dispatch/shipbuilding and local governance
+reviews. Existing contracts, arriving freight, salvage trade, and orbital
+navigation continue to reference the historical port. Bilateral standing is
+frozen when either partner has no residents.
+
+A demographic frontier sponsor must send four actual working-age adults,
+one trained and three untrained, while retaining another trained adult.
+Booking removes their exact age and skill counts from the sponsor, and
+records emigrants. The expedition carries an immutable cohort snapshot
+(age is frozen during transit in this first model). Founding transfers those
+same cohorts to Ceres with a housing capacity of 12 and an independent
+demographic review clock. Legacy frontier expeditions without cohort data
+continue to transfer only aggregate population. Validation preserves the
+founder count as the outpost's initial population rather than restricting
+its later population to four. Cohort and migrant arrays are defensively
+copied in saves. General voluntary migration between existing ports, housing
+construction, public health, independent recovery of lost qualifications,
+named residents, and recolonization of abandoned settlements remain future
+work. The shared player/world clock is unchanged.
