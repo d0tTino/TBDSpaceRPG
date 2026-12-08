@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+
 using Godot;
+
 using SpaceRpg.Simulation;
 
 public partial class VoyageConsole : Control
@@ -57,8 +59,14 @@ public partial class VoyageConsole : Control
         var row = new HBoxContainer();
         parent.AddChild(row);
         row.AddChild(new Label { Text = name, SizeFlagsHorizontal = SizeFlags.ExpandFill });
-        var field = new SpinBox { MinValue = min, MaxValue = max, Step = step, Value = value,
-            CustomMinimumSize = new Vector2(120, 0) };
+        var field = new SpinBox
+        {
+            MinValue = min,
+            MaxValue = max,
+            Step = step,
+            Value = value,
+            CustomMinimumSize = new Vector2(120, 0)
+        };
         row.AddChild(field);
         return field;
     }
