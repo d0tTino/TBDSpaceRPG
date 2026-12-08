@@ -356,6 +356,9 @@ public partial class CampaignConsole : Control
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
             string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}" +
                 (p.Agency is { } a ? $" | Ambition {a.Ambition} | Trust {a.CaptainTrust:+0;-0;0} | Projects {a.CompletedProjects} ({a.ProjectProgress}/30 days) | Concern {a.Concern} | Protected rest {a.ProtectedRestDays} shifts" : "")));
+        if (s.Associations is { Length: > 0 })
+            crew.Text += "\n\nCREW ASSOCIATIONS\n" + string.Join("\n", s.Associations.Where(a => a.EndedSecond == null).Select(a =>
+                $"{a.Issue}: {a.Petition} | Supporters: {string.Join(", ", a.Supporters.Select(id => s.Crew.Single(p => p.Id == id).Name))} | Historical participants {a.Participants.Length}"));
         parents = s.Crew.Where(p => p.LifeStage == LifeStage.Adult).Select(p => p.Id).ToArray();
         parent.Clear();
         foreach (string id in parents) parent.AddItem(s.Crew.Single(p => p.Id == id).Name);
@@ -365,7 +368,8 @@ public partial class CampaignConsole : Control
                 or HistoryKind.EngineeringSuccession or HistoryKind.SuppliesExhausted or HistoryKind.SettlementShortage
                 or HistoryKind.SettlementRecovery or HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired
                 or HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered
-                or HistoryKind.DiplomaticRelationsChanged or HistoryKind.ShipReputationChanged or HistoryKind.DirectorDecision).TakeLast(24).Select(h =>
+                or HistoryKind.DiplomaticRelationsChanged or HistoryKind.ShipReputationChanged or HistoryKind.DirectorDecision
+                or HistoryKind.AssociationFormed or HistoryKind.AssociationPetitionResponded or HistoryKind.AssociationPetitionOutcome or HistoryKind.AssociationEnded).TakeLast(24).Select(h =>
                     $"Day {h.Second / 86400.0:F1} | {h.Kind}: {h.Detail}"));
     }
 
