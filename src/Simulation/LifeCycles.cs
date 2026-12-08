@@ -54,7 +54,7 @@ public sealed partial class SimulationCore
             Priority: CrewPriority.Learning, LifeStage: LifeStage.Child,
             ParentOneId: parentOneId, ParentTwoId: parentTwoId, Generation: generation);
         state = state with { Crew = state.Crew.Append(child).ToArray() };
-        Record(HistoryKind.CrewBorn, $"{id}: {name}; parents={parentOneId},{parentTwoId ?? "unknown"}; generation={generation}");
+        Record(HistoryKind.CrewBorn, $"{id}: {name}; parents={parentOneId},{parentTwoId ?? "unknown"}; generation={generation}", new HistorySubjects(CrewId: id));
     }
 
     private static LifeStage ExpectedStage(CrewMember member, LifeCycleState rules, long second)
@@ -86,11 +86,11 @@ public sealed partial class SimulationCore
                     ? "Junior crew" : person.Role
             };
             if (next == LifeStage.Deceased)
-                Record(HistoryKind.CrewDied, $"{person.Id}: {person.Name}");
+                Record(HistoryKind.CrewDied, $"{person.Id}: {person.Name}", new HistorySubjects(CrewId: person.Id));
             else if (next == LifeStage.Retired)
-                Record(HistoryKind.CrewRetired, $"{person.Id}: {person.Name}");
+                Record(HistoryKind.CrewRetired, $"{person.Id}: {person.Name}", new HistorySubjects(CrewId: person.Id));
             else if (next == LifeStage.Adult)
-                Record(HistoryKind.CrewMatured, $"{person.Id}: {person.Name}");
+                Record(HistoryKind.CrewMatured, $"{person.Id}: {person.Name}", new HistorySubjects(CrewId: person.Id));
         }
         // Clear obsolete assignments; keep historical relationship records.
         var m = state.Maintenance;
@@ -113,7 +113,7 @@ public sealed partial class SimulationCore
                 .ThenBy(c => c.Id, StringComparer.Ordinal)
                 .FirstOrDefault()?.Id;
             if (prior != chief)
-                Record(HistoryKind.EngineeringSuccession, $"engineering responsibility: {prior ?? "vacant"} -> {chief ?? "vacant"}");
+                Record(HistoryKind.EngineeringSuccession, $"engineering responsibility: {prior ?? "vacant"} -> {chief ?? "vacant"}", new HistorySubjects(CrewId: chief, OtherCrewId: prior));
         }
         state = state with { Crew = crew, Maintenance = m, LifeCycles = rules with { ChiefEngineerId = chief } };
     }
@@ -140,7 +140,7 @@ public sealed partial class SimulationCore
             if (teacher == null || teacher.Fatigue >= 75) continue;
             used.Add(teacher.Id);
             if (student.MentorId != teacher.Id)
-                Record(HistoryKind.MentorAssigned, $"{teacher.Id} mentors {student.Id}");
+                Record(HistoryKind.MentorAssigned, $"{teacher.Id} mentors {student.Id}", new HistorySubjects(CrewId: student.Id, OtherCrewId: teacher.Id));
             int days = student.MentoredDays == int.MaxValue ? int.MaxValue : student.MentoredDays + 1;
             // Childhood training is capped below fully experienced adult mastery.
             int skill = days != student.MentoredDays && days % 30 == 0
