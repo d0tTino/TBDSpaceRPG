@@ -9,7 +9,7 @@ public sealed record CrewAgency(CrewPriority Ambition, int CaptainTrust = 0, lon
     long ReducedRationDays = 0, long OverworkedDays = 0, int RationStreak = 0,
     int ExhaustionStreak = 0, CrewConcern Concern = CrewConcern.None,
     long? ConcernSinceSecond = null, int RecoveryDays = 0, int ProtectedRestDays = 0,
-    int ProjectProgress = 0, long CompletedProjects = 0);
+    int ProjectProgress = 0, long CompletedProjects = 0, long ReducedSecondsSinceReview = 0, int StableDays = 0);
 
 public sealed partial class SimulationCore
 {
@@ -51,8 +51,13 @@ public sealed partial class SimulationCore
         for (int i = 0; i < crew.Length; i++)
         {
             var p = crew[i];
-            if (!p.IsAlive || p.LifeStage == LifeStage.Child || p.Agency is not { } a) continue;
-            bool reduced = state.Rations == RationPolicy.Reduced;
+            if (p.Agency is not { } a) continue;
+            if (!p.IsAlive || p.LifeStage == LifeStage.Child)
+            {
+                if (a.ReducedSecondsSinceReview != 0) crew[i] = p with { Agency = a with { ReducedSecondsSinceReview = 0 } };
+                continue;
+            }
+            bool reduced = a.ReducedSecondsSinceReview >= SecondsPerDay / 2;
             bool overworked = state.Maintenance!.Mode == CrewManagementMode.CaptainOrders &&
                 p.LastActivity == CrewActivity.Maintenance && p.Fatigue >= 75;
             bool protectedRest = a.ProtectedRestDays > 0 && p.LastActivity == CrewActivity.Rest;
@@ -86,6 +91,12 @@ public sealed partial class SimulationCore
                     recovery = 0;
                     trust = Math.Min(100, trust + 5);
                 }
+            }
+            int stable = !overworked && !reduced && concern == CrewConcern.None ? a.StableDays + 1 : 0;
+            if (stable >= 30)
+            {
+                stable = 0;
+                if (trust < 0) trust++;
             }
             bool projectDay = a.Ambition switch
             {
@@ -129,7 +140,7 @@ public sealed partial class SimulationCore
                 RationStreak = rationStreak, ExhaustionStreak = exhaustionStreak,
                 Concern = concern, ConcernSinceSecond = since, RecoveryDays = recovery,
                 ProtectedRestDays = Math.Max(0, a.ProtectedRestDays - 1),
-                ProjectProgress = progress, CompletedProjects = completed
+                ProjectProgress = progress, CompletedProjects = completed, ReducedSecondsSinceReview = 0, StableDays = stable
             }};
         }
         state = state with { Crew = crew };
@@ -157,6 +168,8 @@ public sealed partial class SimulationCore
                 a.ExhaustionStreak < 0 || a.ExhaustionStreak > 3 || a.ExhaustionStreak > a.OverworkedDays ||
                 a.RecoveryDays < 0 || a.RecoveryDays > 6 || a.ProtectedRestDays < 0 || a.ProtectedRestDays > 7 ||
                 a.ProjectProgress < 0 || a.ProjectProgress >= 30 || a.CompletedProjects < 0 ||
+                a.ReducedSecondsSinceReview < 0 || a.ReducedSecondsSinceReview > s.Second % SecondsPerDay ||
+                a.StableDays < 0 || a.StableDays >= 30 ||
                 (decimal)a.CompletedProjects * 30 + a.ProjectProgress > a.ExperiencedDays ||
                 (a.Concern == CrewConcern.None) != (a.ConcernSinceSecond == null) ||
                 a.ConcernSinceSecond is long since && (since < Math.Max(0, p.BirthSecond) || since > s.Second) ||
