@@ -147,4 +147,53 @@ foreach (var member in oldJson["Crew"]!.AsArray())
 }
 var old = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(oldJson.ToJsonString())!);
 Check(old.Snapshot().Rations == RationPolicy.Normal && old.Snapshot().Crew.All(c => c.Morale == 100), "older save defaults");
+// Maintenance links crew competency and relationships to a real resource system.
+SimulationCore Workforce() => SimulationCore.Create(new[] {
+    new CrewMember("pilot", "Ada", "Pilot", -Day, EngineeringSkill: 5),
+    new CrewMember("engineer", "Morgan", "Engineer", -Day, EngineeringSkill: 90),
+    new CrewMember("science", "Sana", "Scientist", -Day, EngineeringSkill: 60)
+}, new ConsumptionRates(1000, 2000), 3000000, 3000000, 10000);
+var work = Workforce();
+work.ScheduleVoyage("Mars", 0, 200 * Day, 3000, 2000);
+work.AssignMaintenance("pilot");
+work.AdvanceTo(101 * Day);
+Check(work.Snapshot().Maintenance!.ConditionBasisPoints < SimulationCore.DegradedThreshold, "weak staffing degrades recycler");
+Check(work.Snapshot().History.Count(e => e.Kind == HistoryKind.SystemDegraded) == 1, "degradation recorded once");
+Check(work.Snapshot().Crew[0].EngineeringSkill == 15, "experience improves competency");
+var beforeRepair = work.Snapshot();
+Check(work.Forecast().WaterBalanceAtArrivalGrams ==
+    (double)beforeRepair.WaterGrams - 99 * 7500, "degraded recycler forecast");
+work.AssignMaintenance("engineer", "science");
+work.AdvanceTo(150 * Day);
+Check(work.Snapshot().Maintenance!.ConditionBasisPoints >= SimulationCore.DegradedThreshold, "trained team restores recycler");
+Check(work.Snapshot().History.Any(e => e.Kind == HistoryKind.SystemRestored), "restoration recorded");
+Check(work.Snapshot().Maintenance!.Relationships.Single().Trust == 49, "successful cooperation builds trust");
+Check(work.Snapshot().Maintenance!.Relationships.Single().SharedShifts == 49, "shared shift count");
+Check(work.Snapshot().Crew[1].EngineeringSkill == 94, "engineering progression");
+work.AssignMaintenance("science", "engineer");
+work.AdvanceTo(151 * Day);
+Check(work.Snapshot().Maintenance!.Relationships.Single().SharedShifts == 50, "swapping lead preserves relationship");
+work.AssignMaintenance("pilot", "science");
+work.AdvanceTo(152 * Day);
+Check(work.Snapshot().Maintenance!.Relationships.Length == 2, "distinct pairs persist");
+var beforeInvalid = Canonical(work);
+Reject<ArgumentException>(() => work.AssignMaintenance("engineer", "engineer"), "duplicate assignment");
+Reject<ArgumentException>(() => work.AssignMaintenance("missing"), "unknown crew assignment");
+Check(Canonical(work) == beforeInvalid, "invalid assignment atomic");
+var clone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(work))!);
+Check(Canonical(clone) == Canonical(work), "maintenance snapshot round-trip");
+work.AdvanceTo(160 * Day);
+for (long t = 152 * Day + 17777; t < 160 * Day; t += 17777) clone.AdvanceTo(t);
+clone.AdvanceTo(160 * Day);
+Check(Canonical(work) == Canonical(clone), "daily shift partition invariance");
+var snapshotWork = work.Snapshot();
+snapshotWork.Maintenance!.Relationships[0] = new CrewRelationship("bad", "bad", 0, 1);
+Check(work.Snapshot().Maintenance!.Relationships.All(p => p.FirstId != "bad"), "relationship snapshot isolation");
+Reject<InvalidDataException>(() => SimulationCore.Restore(snapshotWork), "invalid relationship rejected");
+var tired = Workforce();
+tired.ScheduleVoyage("Mars", 0, 200 * Day, 3000, 2000);
+tired.AssignMaintenance("pilot", "engineer");
+tired.SetRations(RationPolicy.Reduced);
+tired.AdvanceTo(100 * Day);
+Check(tired.Snapshot().Maintenance!.Relationships.Single().Trust < 0, "low morale and weak lead erode trust");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
