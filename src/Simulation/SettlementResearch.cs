@@ -14,7 +14,8 @@ public sealed partial class SimulationCore
 {
     private static Settlement CloneSettlement(Settlement p) => p with {
         Research = p.Research == null ? null : p.Research with { Knowledge = p.Research.Knowledge.ToArray() },
-        Demographics = p.Demographics == null ? null : p.Demographics with { Cohorts = p.Demographics.Cohorts.ToArray() } };
+        Demographics = p.Demographics == null ? null : p.Demographics with { Cohorts = p.Demographics.Cohorts.ToArray() },
+        Works = p.Works == null ? null : p.Works with { Projects = p.Works.Projects.ToArray() } };
 
     public void EnableSettlementResearch(string portId, int researchScale, long dailyMaterialGrams)
     {
@@ -45,7 +46,7 @@ public sealed partial class SimulationCore
     // Civilian reserves take priority. Industrial output is still aggregate.
     private Settlement ResolveStationResearch(Settlement p)
     {
-        if (p.Research is not { } r || p.Industry is not { } i || SkilledPopulation(p) == 0) return p;
+        if (p.Research is not { } r || p.Industry is not { } i || SkilledPopulation(p) == 0 || WorkStaffed(p)) return p;
         if (p.Governance is { ConfidenceEmergency: true } ||
             (i.ShortageMask & ((1 << (int)Cargo.Food) | (1 << (int)Cargo.Water))) != 0) return p;
         var knowledge = r.Knowledge.ToArray();
