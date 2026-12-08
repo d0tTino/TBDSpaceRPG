@@ -1,0 +1,134 @@
+using System;
+using System.Linq;
+using Godot;
+using SpaceRpg.Simulation;
+
+public partial class VoyageConsole : Control
+{
+    private const double Au = 149597870.7;
+    private MissionSimulation? simulation;
+    private SpinBox phase = null!, food = null!, water = null!, fuel = null!, mass = null!, isp = null!;
+    private Label status = null!, history = null!, error = null!;
+    private VoyagePlot plot = null!;
+    private string SavePath => ProjectSettings.GlobalizePath("user://voyage-save.json");
+
+    public override void _Ready()
+    {
+        var scroll = new ScrollContainer();
+        AddChild(scroll);
+        scroll.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        var content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        scroll.AddChild(content);
+        var title = new Label { Text = "TBD SPACE RPG / VOYAGE CONTROL" };
+        title.AddThemeFontSizeOverride("font_size", 24);
+        content.AddChild(title);
+        content.AddChild(new Label { Text = "Earth to Mars | Six crew | Circular coplanar transfer" });
+        phase = Field(content, "Current Mars lead angle (degrees)", 0, 360, 0.01, 46);
+        food = Field(content, "Food (tonnes)", 0, 100, 0.1, 4);
+        water = Field(content, "Water (tonnes)", 0, 100, 0.1, 6);
+        fuel = Field(content, "Propellant (tonnes)", 0, 500, 0.1, 75);
+        mass = Field(content, "Initial wet mass (tonnes)", 1, 1000, 1, 100);
+        isp = Field(content, "Specific impulse (seconds)", 50, 5000, 1, 450);
+        AddButton(content, "Start new expedition (replaces unsaved voyage)", Start);
+        var row = new HBoxContainer();
+        content.AddChild(row);
+        AddButton(row, "Advance 1 day", () => Advance(1));
+        AddButton(row, "Advance 30 days", () => Advance(30));
+        AddButton(row, "Next milestone", AdvanceMilestone);
+        var saves = new HBoxContainer();
+        content.AddChild(saves);
+        AddButton(saves, "Save voyage", () => Require().Core.Save(SavePath));
+        AddButton(saves, "Load voyage", () => simulation = new MissionSimulation(SimulationCore.Load(SavePath)));
+        AddButton(saves, "Grant test supplies (debug)", () => Require().Core.Resupply(1000000, 1000000, 0));
+        error = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        content.AddChild(error);
+        status = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        content.AddChild(status);
+        plot = new VoyagePlot { CustomMinimumSize = new Vector2(320, 310), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        content.AddChild(plot);
+        history = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        content.AddChild(history);
+        Refresh();
+    }
+
+    private static SpinBox Field(VBoxContainer parent, string name, double min, double max,
+        double step, double value)
+    {
+        var row = new HBoxContainer();
+        parent.AddChild(row);
+        row.AddChild(new Label { Text = name, SizeFlagsHorizontal = SizeFlags.ExpandFill });
+        var field = new SpinBox { MinValue = min, MaxValue = max, Step = step, Value = value,
+            CustomMinimumSize = new Vector2(120, 0) };
+        row.AddChild(field);
+        return field;
+    }
+
+    private void AddButton(Container parent, string text, Action action)
+    {
+        var button = new Button { Text = text };
+        parent.AddChild(button);
+        button.Pressed += () =>
+        {
+            try { action(); error.Text = ""; }
+            catch (Exception ex) { error.Text = ex.Message; }
+            Refresh();
+        };
+    }
+
+    private MissionSimulation Require() => simulation ?? throw new InvalidOperationException("Start or load a voyage.");
+    private static long Grams(double tonnes) => checked((long)Math.Round(tonnes * 1000000));
+
+    private void Start()
+    {
+        const long year = 365 * SimulationCore.SecondsPerDay;
+        var crew = new[]
+        {
+            new CrewMember("01", "Ada", "Captain", -38 * year),
+            new CrewMember("02", "Morgan", "Engineer", -30 * year),
+            new CrewMember("03", "Ilya", "Pilot", -29 * year),
+            new CrewMember("04", "Rhea", "Medic", -33 * year),
+            new CrewMember("05", "Sana", "Scientist", -27 * year),
+            new CrewMember("06", "Eli", "Communications", -26 * year)
+        };
+        var next = new MissionSimulation(SimulationCore.Create(crew,
+            new ConsumptionRates(1800, 3000), Grams(food.Value), Grams(water.Value), Grams(fuel.Value)));
+        next.Schedule("Mars", new TransferParameters(Au, 1.523679 * Au, 132712440018, 0,
+            phase.Value * Math.PI / 180, Grams(mass.Value), isp.Value));
+        simulation = next;
+    }
+
+    private void Advance(int days)
+    {
+        var core = Require().Core;
+        var state = core.Snapshot();
+        if (state.Voyage == null) return;
+        core.AdvanceTo(Math.Max(state.Second, Math.Min(state.Voyage.ArrivalSecond,
+            checked(state.Second + days * SimulationCore.SecondsPerDay))));
+    }
+
+    private void AdvanceMilestone()
+    {
+        var core = Require().Core;
+        var state = core.Snapshot();
+        var voyage = state.Voyage;
+        if (voyage == null || state.Stage == VoyageStage.Arrived) return;
+        core.AdvanceTo(state.Stage == VoyageStage.Waiting ? voyage.DepartureSecond : voyage.ArrivalSecond);
+    }
+
+    private void Refresh()
+    {
+        if (simulation == null)
+        {
+            status.Text = "Configure supplies and start a voyage. The clock will pause if food or water runs out.";
+            history.Text = "";
+            return;
+        }
+        var s = simulation.Core.Snapshot();
+        var v = s.Voyage!;
+        status.Text = FormattableString.Invariant(
+            $"Day {s.Second / 86400.0:F2} | {s.Stage} | Shortage: {s.Blocked}\nDeparture day {v.DepartureSecond / 86400.0:F2} | Arrival day {v.ArrivalSecond / 86400.0:F2}\nFood {s.FoodGrams / 1000000m:F3} t | Water {s.WaterGrams / 1000000m:F3} t | Fuel {s.FuelGrams / 1000000.0:F3} t\nCrew: {s.Crew.Length} | Departure burn {v.DepartureFuelGrams / 1000000.0:F3} t | Arrival burn {v.ArrivalFuelGrams / 1000000.0:F3} t");
+        plot.UpdateVoyage(simulation);
+        history.Text = "MISSION HISTORY\n" + string.Join("\n", s.History.TakeLast(12)
+            .Select(e => FormattableString.Invariant($"Day {e.Second / 86400.0:F2}  {e.Kind}: {e.Detail}")));
+    }
+}
