@@ -1132,4 +1132,29 @@ var stressedScience = LivingMarkets();
 stressedScience.EnableSettlementResearch("mars", 1, 1000);
 stressedScience.AdvanceTo(10 * Day);
 Check(stressedScience.Snapshot().Campaign!.Settlements[1].Research!.Knowledge[0].ResearchDays == 0, "essential shortage suspends station research");
+var exchangeDirector = ResearchPorts();
+exchangeDirector.AdvanceTo(30 * Day);
+var exchangeBrief = exchangeDirector.GetDirectorBrief();
+var buyLicenseEncounter = exchangeBrief.Encounters.Single(e => e.Id == "license:earth:PrecisionFabrication:buy");
+Check(buyLicenseEncounter.Choices.Single().Kind == DirectorActionKind.BuyTechnologyLicense &&
+    buyLicenseEncounter.Choices.Single().Preview!.Contains("1000000 -> 985000"), "Director previews actual license price");
+exchangeDirector.ExecuteDirectorChoice(exchangeBrief.Revision, buyLicenseEncounter.Id, "license");
+Check(exchangeDirector.Snapshot().Research!.Knowledge[0].LicensedFrom == "earth", "Director authorizes actual local license");
+Reject<InvalidOperationException>(() => exchangeDirector.ExecuteDirectorChoice(exchangeBrief.Revision, buyLicenseEncounter.Id, "license"), "license choice cannot replay");
+var scienceArcs = sciencePorts.GetNarrativeArcs();
+var shipKnowledgeArc = scienceArcs.Single(a => a.Id == "technology:PrecisionFabrication");
+Check(shipKnowledgeArc.RelatedArcIds.Contains("station-tech:earth:PrecisionFabrication") &&
+    shipKnowledgeArc.RelatedArcIds.Contains("station-tech:mars:PrecisionFabrication"), "knowledge exchange links exact civilizations");
+Check(scienceArcs.Single(a => a.Id == "station-tech:earth:PrecisionFabrication").Milestones.Any(m => m.Text.Contains("SettlementTechnologyDiscovered")) &&
+    !scienceArcs.Single(a => a.Id == "station-tech:mars:PrecisionFabrication").Milestones.Any(m => m.Text.Contains("SettlementTechnologyDiscovered")), "licensed knowledge is not a fabricated local discovery");
+Check(scienceArcs.All(a => a.RelatedArcIds.All(id => scienceArcs.Any(b => b.Id == id))), "technology archive references resolve");
+var embargoScience = ResearchPorts();
+embargoScience.EnableSettlementGovernance("earth", CivicCharter.CooperativeCouncil);
+embargoScience.AdvanceTo(30 * Day);
+var hostileScience = embargoScience.Snapshot();
+hostileScience.Campaign!.Settlements[0] = hostileScience.Campaign.Settlements[0] with {
+    Governance = hostileScience.Campaign.Settlements[0].Governance! with { ShipReputation = -20 } };
+var rejectedScience = SimulationCore.Restore(hostileScience);
+Check(rejectedScience.TechnologyLicenseOffers().Length == 0, "political distrust blocks local technology offers");
+Reject<InvalidOperationException>(() => rejectedScience.LicenseTechnology(Technology.PrecisionFabrication, true), "political licensing restriction enforced");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
