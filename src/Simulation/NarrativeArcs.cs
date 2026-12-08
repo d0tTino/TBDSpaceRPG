@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory, EnterpriseHistory, ColonyHistory }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory, EnterpriseHistory, ColonyHistory, DemographicHistory }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -44,6 +44,9 @@ public sealed partial class SimulationCore
             HistoryKind.MentorAssigned => crewOnly && Crew(x.CrewId) && Crew(x.OtherCrewId) && x.CrewId != x.OtherCrewId,
             HistoryKind.EngineeringSuccession => crewOnly && (x.CrewId == null || Crew(x.CrewId)) &&
                 (x.OtherCrewId == null || Crew(x.OtherCrewId)) && x.CrewId != x.OtherCrewId,
+            HistoryKind.DemographicsEnabled or HistoryKind.SettlementBirths or HistoryKind.SettlementDeaths or HistoryKind.SettlementTraining or HistoryKind.SettlementDepopulated =>
+                portOnly && x.ContractId == null && x.BallotId == null && Port(x.PortId) &&
+                s.Campaign!.Settlements.Single(p => p.Id == x.PortId).Demographics is { } demo && e.Second >= demo.EnabledSecond,
             HistoryKind.ColonyFounded => portOnly && x.ContractId == null && x.BallotId == null && Port(x.PortId) &&
                 s.Campaign?.Frontier is { Stage: ColonyStage.Founded, Expedition: not null } frontier &&
                 frontier.Site.Id == x.PortId && frontier.Expedition.ArrivalSecond == e.Second,
@@ -285,6 +288,16 @@ public sealed partial class SimulationCore
                 frontier.Stage == ColonyStage.Founded ? NarrativeArcStatus.Completed : NarrativeArcStatus.Developing,
                 frontier.Site.Name, $"{e.Settlers} settlers from {e.SponsorPort}; {frontier.Stage}; capital {e.Credits} credits.",
                 events.Select(EventMilestone).ToArray(), Array.Empty<string>()));
+        }
+        foreach (var port in s.Campaign?.Settlements ?? Array.Empty<Settlement>())
+        {
+            if (port.Demographics is not { } d) continue;
+            arcs.Add(new NarrativeArc("population:" + port.Id, NarrativeArcKind.DemographicHistory,
+                port.Industry!.Population == 0 ? NarrativeArcStatus.Failed : NarrativeArcStatus.Developing,
+                port.Name + ": population",
+                $"Residents {port.Industry.Population}/{d.HousingCapacity}; working adults {WorkingPopulation(port)}; skilled {SkilledPopulation(port)}; births {d.Births}; deaths {d.Deaths}; emigrants {d.Emigrants}.",
+                tagged.Where(e => e.Subjects!.PortId == port.Id && e.Kind is HistoryKind.DemographicsEnabled or HistoryKind.SettlementBirths or HistoryKind.SettlementDeaths or HistoryKind.SettlementTraining or HistoryKind.SettlementDepopulated)
+                    .Select(EventMilestone).ToArray(), Array.Empty<string>()));
         }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
