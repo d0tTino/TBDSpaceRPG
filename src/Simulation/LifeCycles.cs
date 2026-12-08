@@ -52,7 +52,8 @@ public sealed partial class SimulationCore
         int generation = checked(Math.Max(first.Generation, second?.Generation ?? 0) + 1);
         var child = new CrewMember(id, name, "Student", state.Second, EngineeringSkill: 0,
             Priority: CrewPriority.Learning, LifeStage: LifeStage.Child,
-            ParentOneId: parentOneId, ParentTwoId: parentTwoId, Generation: generation);
+            ParentOneId: parentOneId, ParentTwoId: parentTwoId, Generation: generation,
+            Agency: state.CrewAgencyEnabled ? new CrewAgency(CrewPriority.Learning) : null);
         state = state with { Crew = state.Crew.Append(child).ToArray() };
         Record(HistoryKind.CrewBorn, $"{id}: {name}; parents={parentOneId},{parentTwoId ?? "unknown"}; generation={generation}", new HistorySubjects(CrewId: id));
     }
@@ -130,14 +131,14 @@ public sealed partial class SimulationCore
                 c.EngineeringSkill >= 50 && c.EngineeringSkill > student.EngineeringSkill;
             var incumbent = crew.FirstOrDefault(c => c.Id == student.MentorId && Qualified(c));
             // A missed session does not dissolve a long-term mentorship.
-            if (incumbent != null && (incumbent.Fatigue >= 75 || used.Contains(incumbent.Id)))
+            if (incumbent != null && (Protected(incumbent) || incumbent.Fatigue >= 75 || used.Contains(incumbent.Id)))
                 continue;
             var teacher = incumbent ?? crew.Where(c => Qualified(c) && !used.Contains(c.Id))
                 .OrderByDescending(c => c.Id == state.LifeCycles!.ChiefEngineerId)
                 .ThenByDescending(c => c.Id == student.ParentOneId || c.Id == student.ParentTwoId)
                 .ThenByDescending(c => c.EngineeringSkill).ThenBy(c => c.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
-            if (teacher == null || teacher.Fatigue >= 75) continue;
+            if (teacher == null || Protected(teacher) || teacher.Fatigue >= 75) continue;
             used.Add(teacher.Id);
             if (student.MentorId != teacher.Id)
                 Record(HistoryKind.MentorAssigned, $"{teacher.Id} mentors {student.Id}", new HistorySubjects(CrewId: student.Id, OtherCrewId: teacher.Id));
