@@ -47,6 +47,7 @@ public sealed partial class SimulationCore
     private static long DailyDemand(Settlement p, Cargo cargo)
     {
         var i = p.Industry!;
+        if (i.Population == 0) return 0;
         long resident = cargo switch
         {
             Cargo.Food => i.Population * 1000L,
@@ -100,10 +101,10 @@ public sealed partial class SimulationCore
                 else if (missing == 0 && (i.ShortageMask & bit) != 0)
                     Record(HistoryKind.SettlementRecovery, $"{p.Id}: {cargo}", new HistorySubjects(PortId: p.Id));
             }
-            ports[index] = Reprice(ResolveStationResearch(p with { Stock = stock, Industry = i with
+            ports[index] = Reprice(ResolveStationResearch(ResolveDemographics(p with { Stock = stock, Industry = i with
             {
                 UnmetDemand = unmet, ShortageMask = mask, DaysOperated = checked(i.DaysOperated + 1)
-            }}));
+            }})));
         }
         var contracts = c.Contracts?.ToArray();
         if (contracts != null)
@@ -131,7 +132,7 @@ public sealed partial class SimulationCore
         var offers = new List<DeliveryOffer>();
         foreach (var p in c.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
         {
-            if (p.Id == c.PortId || p.Industry is not { } i) continue;
+            if (p.Id == c.PortId || p.Industry is not { Population: > 0 } i) continue;
             foreach (var cargo in Commodities)
             {
                 if ((c.Contracts ?? Array.Empty<DeliveryContract>()).Any(x =>
@@ -192,7 +193,7 @@ public sealed partial class SimulationCore
     private static void ValidateIndustry(Settlement p, long second)
     {
         if (p.Industry is not { } i) return;
-        if (i.Population < 1 || i.Population > 1000000 ||
+        if (i.Population < (p.Demographics == null ? 1 : 0) || i.Population > 1000000 ||
             i.ProductionPerDay == null || i.ConsumptionPerDay == null || i.Capacity == null ||
             i.TargetStock == null || i.BasePrices == null || i.UnmetDemand == null ||
             i.DaysOperated < 0 || i.DaysOperated > second / SecondsPerDay ||
