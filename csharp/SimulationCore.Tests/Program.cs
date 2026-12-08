@@ -597,4 +597,15 @@ successorStory.EnableLifeCycles();
 successorStory.RegisterBirth("student", "Rowan", "parent", "founder");
 successorStory.AdvanceTo(13 * Year);
 Check(successorStory.GetDirectorBrief().Encounters.Any(e => e.Id == "crew:succession"), "retirement story grounded in age");
+var exportedBrief = JsonDocument.Parse(director.ExportDirectorBrief());
+Check(exportedBrief.RootElement.GetProperty("revision").GetString() == director.GetDirectorBrief().Revision, "export matches live revision");
+Check(exportedBrief.RootElement.GetProperty("encounters").EnumerateArray().All(e => e.GetProperty("evidenceIds").GetArrayLength() > 0), "export contains evidence links");
+string Presentation(string revision, string[] ids) => JsonSerializer.Serialize(new { revision, rankedIds = ids, mode = "external" });
+Check(SimulationCore.ReadDirectorPresentation(brief, Presentation(brief.Revision, new[] { waterOffer.Id })).Length == brief.Encounters.Length, "optional presenter round trip");
+Reject<InvalidOperationException>(() => SimulationCore.ReadDirectorPresentation(brief, Presentation("stale", new[] { waterOffer.Id })), "stale external ranking rejected");
+Reject<ArgumentException>(() => SimulationCore.ReadDirectorPresentation(brief, Presentation(brief.Revision, new[] { "fabricated" })), "external unknown encounter rejected");
+var activeBrief = director.GetDirectorBrief();
+var commitment = activeBrief.Encounters.Single(e => e.Id == "contract:" + directorContract.Id);
+Check(commitment.EvidenceIds.Contains("civic:mars") && commitment.EvidenceIds.Contains("ship:supplies") &&
+    commitment.EvidenceIds.Contains(commitment.Id + ":cargo"), "contract story connects local politics and ship cargo");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
