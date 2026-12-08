@@ -7,7 +7,7 @@ namespace SpaceRpg.Simulation;
 public enum ColonyStage { Unclaimed, Waiting, InFlight, Founded }
 public sealed record FrontierSite(string Id, string Name, double RadiusKm, double EpochAngle);
 public sealed record ColonyExpedition(string SponsorPort, long BookedSecond, long DepartureSecond, long ArrivalSecond,
-    long DepartureFuelGrams, long ArrivalFuelGrams, int Settlers, CargoStock Supplies, long Credits);
+    long DepartureFuelGrams, long ArrivalFuelGrams, int Settlers, CargoStock Supplies, long Credits, PopulationCohort[]? Migrants = null);
 public sealed record FrontierState(FrontierSite Site, ColonyStage Stage = ColonyStage.Unclaimed,
     ColonyExpedition? Expedition = null);
 
@@ -20,6 +20,9 @@ public sealed partial class SimulationCore
     private static Settlement FrontierPort(FrontierSite site) =>
         new(site.Id, site.Name, site.RadiusKm, site.EpochAngle, EmptyCargo,
             new CargoStock(8, 6, 5, 6, 3, 15), 0);
+
+    private static FrontierState? CloneFrontier(FrontierState? f) => f?.Expedition is { Migrants: not null } e ?
+        f with { Expedition = e with { Migrants = e.Migrants.ToArray() } } : f;
 
     public void EnableFrontier()
     {
@@ -74,6 +77,9 @@ public sealed partial class SimulationCore
             ColonyExpedition e;
             try { e = PlanColony(p, f.Site, state.Second); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or OverflowException) { continue; }
+            var migrants = SelectColonists(p);
+            if (p.Demographics != null && migrants.Length == 0) continue;
+            if (p.Demographics != null) e = e with { Migrants = migrants };
             var stock = p.Stock;
             foreach (var k in Commodities)
                 stock = stock.Set(k, stock.Get(k) - e.Supplies.Get(k));
@@ -82,8 +88,8 @@ public sealed partial class SimulationCore
                 Propellant = stock.Propellant - e.DepartureFuelGrams - e.ArrivalFuelGrams };
             if (Commodities.Any(k => stock.Get(k) < i.TargetStock.Get(k) / 4)) continue;
             var ports = c.Settlements.ToArray();
-            ports[Array.FindIndex(ports, x => x.Id == p.Id)] = Reprice(p with {
-                Stock = stock, Credits = p.Credits - e.Credits, Industry = i with { Population = i.Population - e.Settlers } });
+            ports[Array.FindIndex(ports, x => x.Id == p.Id)] = Reprice(TransferColonists(p with {
+                Stock = stock, Credits = p.Credits - e.Credits, Industry = i with { Population = i.Population - e.Settlers } }, migrants));
             state = state with { Campaign = c with { Settlements = ports,
                 Frontier = f with { Stage = ColonyStage.Waiting, Expedition = e } } };
             Record(HistoryKind.ColonyCommissioned, $"{p.Id}: {e.Settlers} settlers and funded habitat expedition to {f.Site.Id}.");
@@ -120,6 +126,7 @@ public sealed partial class SimulationCore
             Frontier = f with { Stage = ColonyStage.Founded } } };
         EnableSettlementGovernance(outpost.Id, CivicCharter.CooperativeCouncil);
         EnableSettlementResearch(outpost.Id, 20, 500);
+        if (e.Migrants != null) EnableSettlementDemographics(outpost.Id, 12, e.Migrants);
         c = state.Campaign!;
         if (c.Enterprises != null)
         {
@@ -152,11 +159,15 @@ public sealed partial class SimulationCore
         try { expected = PlanColony(sponsor, f.Site, e.BookedSecond); }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or OverflowException)
         { throw new InvalidDataException("Invalid colony orbit.", ex); }
-        if (expected != e || f.Stage == ColonyStage.Waiting && s.Second >= e.DepartureSecond ||
+        if (expected != (e with { Migrants = null }) ||
+            (e.Migrants != null && (!ValidCohorts(e.Migrants) || Population(e.Migrants) != e.Settlers ||
+                e.Migrants.Any(x => x.Age < 18 || x.Age >= 65) || e.Migrants.Sum(x => x.Skilled) != 1 ||
+                sponsor.Demographics == null || sponsor.Demographics.Emigrants < e.Settlers)) || f.Stage == ColonyStage.Waiting && s.Second >= e.DepartureSecond ||
             f.Stage == ColonyStage.InFlight && (s.Second < e.DepartureSecond || s.Second >= e.ArrivalSecond) ||
             f.Stage == ColonyStage.Founded && (s.Second < e.ArrivalSecond || colony!.RadiusKm != f.Site.RadiusKm ||
                 colony.EpochAngle != f.Site.EpochAngle || colony.Industry == null ||
-                colony.Governance == null || colony.Research == null || colony.Industry.Population != e.Settlers))
+                colony.Governance == null || colony.Research == null || (colony.Demographics == null ? colony.Industry.Population != e.Settlers :
+                    colony.Demographics.InitialPopulation != e.Settlers)))
             throw new InvalidDataException("Invalid colony expedition schedule or resources.");
     }
 }
