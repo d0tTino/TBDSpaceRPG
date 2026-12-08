@@ -253,4 +253,59 @@ var invalidAutonomy = autonomous.Snapshot();
 invalidAutonomy.Crew[0] = invalidAutonomy.Crew[0] with { Fatigue = 101 };
 Reject<InvalidDataException>(() => SimulationCore.Restore(invalidAutonomy), "invalid fatigue rejected");
 Reject<ArgumentException>(() => autonomous.OrderMaintenance("missing"), "invalid captain order");
+// A child becomes a trained successor while the founding generation ages.
+const long Year = SimulationCore.SecondsPerYear;
+SimulationCore Family() => SimulationCore.Create(new[] {
+    new CrewMember("founder", "Morgan", "Engineer", -47 * Year, EngineeringSkill: 95),
+    new CrewMember("parent", "Sana", "Scientist", -30 * Year, EngineeringSkill: 10)
+}, new ConsumptionRates(1000, 2000), 1000000000, 1000000000, 0);
+var family = Family();
+family.EnableLifeCycles(populationCapacity: 4);
+Check(family.Snapshot().LifeCycles!.ChiefEngineerId == "founder", "founding engineer appointed");
+family.DelegateMaintenance();
+family.RegisterBirth("child", "Rowan", "parent", "founder");
+Check(family.Snapshot().Crew.Single(c => c.Id == "child").Generation == 1, "second generation identity");
+Check(family.Snapshot().Crew.Single(c => c.Id == "child").LifeStage == LifeStage.Child, "child life stage");
+Reject<ArgumentException>(() => family.RegisterBirth("child", "Duplicate", "parent"), "duplicate birth rejected");
+Reject<ArgumentException>(() => family.OrderMaintenance("child"), "children cannot be assigned maintenance");
+Reject<ArgumentException>(() => family.RegisterBirth("invalid", "Invalid", "child"), "child cannot be parent");
+family.AdvanceTo(12 * Year);
+var education = family.Snapshot().Crew.Single(c => c.Id == "child");
+Check(education.MentorId == "founder" && education.MentoredDays > 0, "child receives mentorship");
+Check(education.EngineeringSkill >= 40, "education transfers competency");
+Check(education.MaintenanceShifts == 0, "children never assigned shifts");
+var familyReloaded = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(family))!);
+family.AdvanceTo(18 * Year);
+for (long t = 12 * Year + 31 * Day + 17; t < 18 * Year; t += 31 * Day + 17)
+    familyReloaded.AdvanceTo(t);
+familyReloaded.AdvanceTo(18 * Year);
+Check(Canonical(family) == Canonical(familyReloaded), "decades of time partition and reload agree");
+var succession = family.Snapshot();
+Check(succession.Crew.Single(c => c.Id == "founder").LifeStage == LifeStage.Retired, "founder retires");
+Check(succession.Crew.Single(c => c.Id == "child").LifeStage == LifeStage.Adult, "child becomes adult");
+Check(succession.LifeCycles!.ChiefEngineerId == "child", "mentored successor inherits engineering responsibility");
+Check(succession.History.Any(e => e.Kind == HistoryKind.EngineeringSuccession && e.Detail.Contains("founder -> child")), "succession recorded");
+Reject<ArgumentException>(() => family.OrderMaintenance("founder"), "retirees cannot be ordered to maintain");
+family.RegisterBirth("grandchild", "Ari", "child");
+Check(family.Snapshot().Crew.Single(c => c.Id == "grandchild").Generation == 2, "third generation");
+Reject<InvalidOperationException>(() => family.RegisterBirth("overflow", "Overflow", "child"), "capacity enforced");
+family.AdvanceTo(38 * Year);
+var legacy = family.Snapshot();
+Check(legacy.Crew.Single(c => c.Id == "founder").DeathSecond == 38 * Year, "mortality recorded at scenario maximum age");
+Check(legacy.Crew.Single(c => c.Id == "child").ParentTwoId == "founder", "deceased parent remains addressable");
+Check(legacy.Crew.Single(c => c.Id == "grandchild").LifeStage == LifeStage.Adult, "third generation matures");
+Check(legacy.History.Count(e => e.Kind == HistoryKind.CrewDied && e.Detail.StartsWith("founder:")) == 1, "death recorded once");
+var emptyHabitat = SimulationCore.Create(new[] {
+    new CrewMember("elder", "Elder", "Engineer", -84 * Year, EngineeringSkill: 90)
+}, new ConsumptionRates(1000, 2000), 1000000, 1000000, 0);
+emptyHabitat.EnableLifeCycles();
+emptyHabitat.AdvanceTo(Year);
+var lastFood = emptyHabitat.Snapshot().FoodUnits;
+emptyHabitat.AdvanceTo(2 * Year);
+Check(emptyHabitat.Snapshot().FoodUnits == lastFood, "deceased crew stop consuming food");
+Check(emptyHabitat.Forecast().LimitingSupply == ResourceShortage.None, "empty habitat has no consumption limit");
+var corruptFamily = family.Snapshot();
+int childIndex = Array.FindIndex(corruptFamily.Crew, c => c.Id == "child");
+corruptFamily.Crew[childIndex] = corruptFamily.Crew[childIndex] with { ParentOneId = "grandchild" };
+Reject<InvalidDataException>(() => SimulationCore.Restore(corruptFamily), "invalid lineage chronology rejected");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
