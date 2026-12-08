@@ -163,7 +163,8 @@ public sealed partial class SimulationCore
                 !ValidMembers(a.Founders) || a.Founders.Length < 2 || !ValidMembers(a.Supporters) ||
                 !ValidMembers(a.Participants) || !a.Founders.All(a.Participants.Contains) ||
                 !a.Supporters.All(a.Participants.Contains) ||
-                (a.EndedSecond == null && !active.Add(a.Issue)) ||
+                (a.EndedSecond == null && (!active.Add(a.Issue) ||
+                    !a.Supporters.SequenceEqual(CurrentSupporters(s, a.Issue)))) ||
                 (a.EndedSecond is long end && (end < a.FormedSecond || end > s.Second ||
                     end % SecondsPerDay != 0 || a.Supporters.Length >= 2 || a.Petition is PetitionStatus.Open or PetitionStatus.Accepted)) ||
                 (a.Petition == PetitionStatus.Withdrawn && a.EndedSecond == null))
