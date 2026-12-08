@@ -1441,4 +1441,22 @@ insufficientState.Campaign!.Settlements[0] = insufficientState.Campaign.Settleme
 var noCapitalColony = SimulationCore.Restore(insufficientState);
 noCapitalColony.AdvanceTo(120 * Day);
 Check(noCapitalColony.Snapshot().Campaign!.Frontier!.Stage == ColonyStage.Unclaimed, "unfunded expedition cannot launch");
+Check(SimulationCore.ExpeditionFuelRemaining(colonyBooking.Campaign!.Frontier!) ==
+    expedition.DepartureFuelGrams + expedition.ArrivalFuelGrams &&
+    SimulationCore.ExpeditionFuelRemaining(frontierClone.Snapshot().Campaign!.Frontier!) == 0, "expedition burns account for all reserved fuel");
+var transitFuel = SimulationCore.Restore(colonyBooking);
+transitFuel.AdvanceTo(expedition.DepartureSecond);
+Check(SimulationCore.ExpeditionFuelRemaining(transitFuel.Snapshot().Campaign!.Frontier!) == expedition.ArrivalFuelGrams, "departure consumes first burn only");
+var dryFrontier = FrontierMarkets();
+dryFrontier.AdvanceTo(119 * Day);
+var dryState = dryFrontier.Snapshot();
+dryState.Campaign!.Settlements[0] = dryState.Campaign.Settlements[0] with {
+    Stock = dryState.Campaign.Settlements[0].Stock with { Propellant = 0 } };
+var noPropellantColony = SimulationCore.Restore(dryState);
+noPropellantColony.AdvanceTo(120 * Day);
+Check(noPropellantColony.Snapshot().Campaign!.Frontier!.Stage == ColonyStage.Unclaimed, "insufficient burn and starter fuel prevents commissioning");
+var invalidPopulation = foundedWorld.Campaign!.Settlements.ToArray();
+invalidPopulation[2] = invalidPopulation[2] with { Industry = invalidPopulation[2].Industry! with { Population = 5 } };
+Reject<InvalidDataException>(() => SimulationCore.Restore(foundedWorld with { Campaign = foundedWorld.Campaign with {
+    Settlements = invalidPopulation } }), "founded population cannot exceed transferred founders in this model");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
