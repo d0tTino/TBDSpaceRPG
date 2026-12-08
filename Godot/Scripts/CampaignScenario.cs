@@ -44,6 +44,7 @@ public static class CampaignScenario
         core.EnableSettlementResearch("mars", 12, 1000);
         core.EnableFreight();
         core.EnableEnterprises();
+        core.EnableFrontier();
         return new CampaignNavigation(core);
     }
 }
