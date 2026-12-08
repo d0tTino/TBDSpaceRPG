@@ -63,6 +63,14 @@ jobs:
           grep -F CREW_HISTORY_SMOKE_PASSED crew-history-smoke.log
           if grep -E '(^ERROR:|SCRIPT ERROR:)' crew-history-smoke.log; then exit 1; fi
 
+      - name: Launch habitat economy scene
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s ./godot/godot --headless --path Godot res://Scenes/HabitatEconomyLab.tscn -- --habitat-economy-smoke 2>&1 | tee habitat-economy-smoke.log
+          grep -F HABITAT_ECONOMY_SMOKE_PASSED habitat-economy-smoke.log
+          if grep -E '(^ERROR:|SCRIPT ERROR:)' habitat-economy-smoke.log; then exit 1; fi
+
   dotnet-build:
     runs-on: ubuntu-latest
     steps:
