@@ -37,7 +37,7 @@ public sealed partial class SimulationCore
     // Preserve existing installed production capacity. Loss of working adults
     // reduces throughput; population growth cannot create new machines.
     private static long DemographicOutput(Settlement p, long rated) => p.Demographics is not { } d ? rated :
-        (long)((decimal)rated * Math.Min(WorkingPopulation(p), d.ReferenceWorkers) / d.ReferenceWorkers);
+        (long)((decimal)rated * Math.Min(Math.Max(0, WorkingPopulation(p) - ConstructionWorkers(p)), d.ReferenceWorkers) / d.ReferenceWorkers);
 
     private Settlement ResolveDemographics(Settlement p)
     {
@@ -75,22 +75,25 @@ public sealed partial class SimulationCore
             if (births > 0) cohorts.Insert(0, new PopulationCohort(0, births));
             // One additional trained worker per annual review, if a qualified
             // mentor and a genuine material reserve are available.
-            int candidates = cohorts.FindIndex(x => x.Age >= 18 && x.Age < 65 && x.Count > x.Skilled);
-            if (candidates >= 0 && shortageDays == 0 && cohorts.Any(x => x.Age >= 18 && x.Age < 65 && x.Skilled > 0) &&
-                stock.Material - 1000 >= i.TargetStock.Material / 4)
-            {
-                var x = cohorts[candidates];
-                cohorts[candidates] = x with { Skilled = x.Skilled + 1 };
-                stock = stock with { Material = stock.Material - 1000 };
-                trained = 1;
-            }
+            int availableMentors = cohorts.Where(x => x.Age >= 18 && x.Age < 65).Sum(x => x.Skilled);
+            int seats = Math.Min(AnnualTrainingCapacity(p), availableMentors * 4);
+            if (shortageDays == 0 && availableMentors > ConstructionWorkers(p))
+                while (trained < seats && stock.Material - 1000 >= i.TargetStock.Material / 4)
+                {
+                    int candidates = cohorts.FindIndex(x => x.Age >= 18 && x.Age < 65 && x.Count > x.Skilled);
+                    if (candidates < 0) break;
+                    var x = cohorts[candidates];
+                    cohorts[candidates] = x with { Skilled = x.Skilled + 1 };
+                    stock = stock with { Material = stock.Material - 1000 };
+                    trained++;
+                }
             shortageDays = 0;
         }
         var next = cohorts.ToArray();
         int count = Population(next);
         if (births > 0) Record(HistoryKind.SettlementBirths, $"{p.Id}: {births} births", new HistorySubjects(PortId: p.Id));
         if (deaths > 0) Record(HistoryKind.SettlementDeaths, $"{p.Id}: {deaths} deaths", new HistorySubjects(PortId: p.Id));
-        if (trained > 0) Record(HistoryKind.SettlementTraining, $"{p.Id}: one resident qualified", new HistorySubjects(PortId: p.Id));
+        if (trained > 0) Record(HistoryKind.SettlementTraining, $"{p.Id}: {trained} residents qualified", new HistorySubjects(PortId: p.Id));
         if (count == 0) Record(HistoryKind.SettlementDepopulated, $"{p.Id}: no residents remain", new HistorySubjects(PortId: p.Id));
         return p with { Stock = stock, Industry = i with { Population = count },
             Demographics = d with { Cohorts = next, Births = d.Births + births, Deaths = d.Deaths + deaths,
