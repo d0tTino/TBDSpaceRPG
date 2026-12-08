@@ -27,6 +27,7 @@ public partial class VoyageConsole : Control
         title.AddThemeFontSizeOverride("font_size", 24);
         content.AddChild(title);
         content.AddChild(new Label { Text = "Earth to Mars | Six crew | Circular coplanar transfer" });
+        AddButton(content, "Open crew history scenario", () => GetTree().ChangeSceneToFile("res://Scenes/CrewHistoryLab.tscn"));
         phase = Field(content, "Current Mars lead angle (degrees)", 0, 360, 0.01, 46);
         food = Field(content, "Food (tonnes)", 0, 100, 0.1, 4);
         water = Field(content, "Water (tonnes)", 0, 100, 0.1, 6);
