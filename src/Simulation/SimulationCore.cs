@@ -18,7 +18,7 @@ public sealed record CrewMember(string Id, string Name, string Role, long BirthS
     public decimal Morale => MoraleUnits / 86400m;
 }
 public sealed record SupplyForecast(long SecondsUntilShortage, long? SecondsToArrival,
-    decimal? FoodBalanceAtArrivalGrams, decimal? WaterBalanceAtArrivalGrams,
+    double? FoodBalanceAtArrivalGrams, double? WaterBalanceAtArrivalGrams,
     ResourceShortage LimitingSupply);
 public sealed record ConsumptionRates(long FoodGramsPerPersonDay, long WaterGramsPerPersonDay);
 public sealed record TransferParameters(double OriginRadiusKm, double DestinationRadiusKm,
@@ -178,10 +178,10 @@ public sealed class SimulationCore
         ResourceShortage limiting = foodSeconds == waterSeconds
             ? ResourceShortage.Food | ResourceShortage.Water
             : foodSeconds < waterSeconds ? ResourceShortage.Food : ResourceShortage.Water;
-        // Decimal avoids overflow in the signed projected inventory for long trips.
+        // Forecasts are approximate display values; the ledger remains integer-exact.
         return new SupplyForecast(Math.Min(foodSeconds, waterSeconds), remaining,
-            remaining.HasValue ? (state.FoodUnits - (decimal)remaining.Value * FoodRate) / SecondsPerDay : null,
-            remaining.HasValue ? (state.WaterUnits - (decimal)remaining.Value * WaterRate) / SecondsPerDay : null,
+            remaining.HasValue ? (state.FoodUnits - (double)remaining.Value * FoodRate) / SecondsPerDay : null,
+            remaining.HasValue ? (state.WaterUnits - (double)remaining.Value * WaterRate) / SecondsPerDay : null,
             limiting);
     }
 
