@@ -127,7 +127,18 @@ public sealed partial class SimulationCore
                     x.Status == ContractStatus.Accepted && x.PortId == p.Id && x.Cargo == cargo)) continue;
                 long stock = p.Stock.Get(cargo), target = i.TargetStock.Get(cargo);
                 if (stock >= target / 2) continue;
-                long kg = Math.Min(1000, Math.Min(target - stock, i.Capacity.Get(cargo) - stock) / 1000);
+                var design = state.Economy!.Design;
+                long ratedCapacity = cargo switch
+                {
+                    Cargo.Food => design.FoodCapacityGrams,
+                    Cargo.Water => design.WaterCapacityGrams,
+                    Cargo.Propellant => c.FuelCapacityGrams,
+                    Cargo.Parts => design.PartsCapacityGrams,
+                    _ => c.MaximumWetMassGrams - c.DryMassGrams
+                };
+                long maximumCargo = Math.Min(ratedCapacity, c.MaximumWetMassGrams - c.DryMassGrams);
+                long kg = Math.Min(1000, Math.Min(maximumCargo,
+                    Math.Min(target - stock, i.Capacity.Get(cargo) - stock)) / 1000);
                 if (kg <= 0) continue;
                 long unit = p.CreditsPerKg.Get(cargo);
                 long reward = checked(kg * (unit + Math.Max(1, unit / 4)));
