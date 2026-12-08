@@ -944,3 +944,73 @@ copied in saves. General voluntary migration between existing ports, housing
 construction, public health, independent recovery of lost qualifications,
 named residents, and recolonization of abandoned settlements remain future
 work. The shared player/world clock is unchanged.
+
+## Autonomous settlement public works
+
+Public works are optional per demographic settlement. New campaign Earth and
+Mars enable the planner, and newly founded demographic Ceres inherits it.
+Older saves without a Works record retain the existing fixed infrastructure.
+Every 30-day boundary a settlement with at least two working-age residents
+and one qualified working-age resident reviews potential construction. Its
+essential priorities compare rated daily production with normal-policy
+daily demand, including installed recycling effects, not emergency-reduced
+consumption. Agriculture comes before water production; if affordable,
+housing and educational investment follow during healthy-reserve periods.
+Housing pressure is at least 90% occupied; academy eligibility is a skilled
+workforce below 10%, with one academy permitted. The planner addresses a
+rated capacity deficit, not a full labor-market optimization or a forecast
+of changing demographics.
+
+The project catalog (provisional gameplay values) is:
+
+| Project | Staffed days | Material | Parts | Installed benefit |
+| --- | ---: | ---: | ---: | --- |
+| Agriculture | 30 | 100 kg | 20 kg | +10 kg/day rated food output |
+| Water plant | 30 | 150 kg | 30 kg | +20 kg/day rated water output |
+| Housing | 60 | 200 kg | 10 kg | +8 housing spaces |
+| Academy | 60 | 80 kg | 10 kg | +3 annual training places |
+
+All construction stock is committed at the start; the project must leave
+at least three quarters of target material and parts reserves. Investment
+is public in-kind stock expenditure, not a monetary wage or procurement
+system, and does not alter credits. One active project and at most 64
+historical projects are supported per settlement. A staffed project reserves
+one qualified working-age adult from normal production (rated equipment
+throughput still scales to the available workforce). Research and
+technology deployment pause while the construction supervisor is occupied.
+The annual training review also excludes that supervisor from mentoring.
+Progress is measured in staffed daily reviews and pauses if fewer than two
+working adults or no qualified adult remain. Materials are not debited
+again during progress or resume. Essential supply projects may proceed
+during shortage; discretionary investment requires healthy reserves to start.
+There is no construction cancellation, salvage, physical site plan, wage
+system, building wear, or general project scheduler.
+
+The installed benefit takes effect at completion. Agriculture and water
+expansion modify rated output rather than creating stock. Housing modifies
+the fertility capacity constraint. A completed academy raises annual
+training capacity from one to four, still requiring unoccupied qualified
+mentors, untrained candidates, a year without essential shortage and 1 kg
+of material per additional qualified resident. Training is capped at four
+places per available mentor. An academy cannot recreate expertise if no
+qualified mentors remain. Existing plant and research capabilities retain
+their original operating constraints.
+
+Daily resolution consumes/produces supplies using the prior day's labor
+allocation, resolves research and construction, reviews demographics, and
+plans the next project. Thus research and colonization dates can change
+when other projects consume the same material and skilled labor. The
+production campaign smoke allows a bounded 1200-day opportunity for the
+frontier expedition instead of requiring the old fixed 600-day schedule.
+
+The project ledger stores the original production and housing ratings,
+kind, start time, staffed days and completion time. Restore reconciles
+installed capacity to completed projects and rejects invalid schedules
+and overlapping work. Snapshots isolate project arrays. The Director
+reports active or stalled projects with linked infrastructure and
+demographic archives, and the settlement report shows recent projects and
+annual training places. Regression tests cover all four project types,
+material debits, production opportunity costs, research competition,
+training, stalled projects, partition/save invariance and capacity
+provenance. These are deliberately small deterministic abstractions rather
+than full municipal planning, finance, construction, or education systems.
