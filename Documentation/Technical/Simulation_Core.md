@@ -22,6 +22,15 @@ for a second time system.
   step sizes yield the same final state and ordered history.
 - Crew identities are stable IDs with a name, role and birth timestamp. The
   current roster is fixed during a scenario; there is no birth/death model yet.
+- Normal and reduced food rations are explicit player commands. Reduced rations
+  lower food consumption by 25% (rounded conservatively to whole grams/person/day).
+  Each individual has a fixed-point morale score and a configurable ration stress
+  rate. Normal rations restore one morale point per day; reduced rations drain
+  the configured points per day, bounded at zero. These are provisional game
+  balance rules, not a medical or nutritional model. Water consumption is unchanged.
+  Forecasts report the limiting supply, seconds to exhaustion and projected
+  food/water balances at arrival under current rates. Changing rations is recorded
+  in the history, and both the policy and morale survive save/resume.
 - The save is a versioned JSON snapshot, replaced via a temporary sibling file.
   Invalid or incompatible saves produce an error, not a silent new game.
   The recorded history is an audit history, not a complete replayable command
@@ -42,7 +51,7 @@ for a second time system.
 3. Generalize the scheduler beyond a single voyage. Add deterministic recurring
    systems, same-timestamp ordering, player decisions, and a documented random
    stream for reproducible failures. Advance time to the next meaningful event.
-4. Implement individual crew condition, roles, skills, relationships and history.
+4. Extend individual crew condition beyond morale to skills, relationships, tasks and history.
    Introduce aging, education, retirement, birth/death and succession only once
    these consequences can be demonstrated in a small scenario.
 5. Add a constrained AI Director adapter. Provide verified world facts and
