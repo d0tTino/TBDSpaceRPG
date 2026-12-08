@@ -177,9 +177,15 @@ public partial class CampaignConsole : Control
             string shortages = string.Join(", ", Enum.GetValues<Cargo>().Where(k => (i.ShortageMask & (1 << (int)k)) != 0));
             string stock = string.Join(" | ", Enum.GetValues<Cargo>().Select(k =>
                 $"{k} {p.Stock.Get(k) / 1000.0:F0} kg"));
+            string civic = p.Governance is { } g
+                ? $"\n{g.Charter} | {g.Policy} | Public confidence {g.Confidence}/100{(g.ConfidenceEmergency ? " (crisis)" : "")} | Ship reputation {g.ShipReputation:+0;-0;0}"
+                : "";
             return $"{p.Name} | Population {i.Population} | {i.DaysOperated} operating days | Treasury {p.Credits}\n" +
-                $"Unmet demand today: {(shortages.Length == 0 ? "none" : shortages)}\n{stock}";
+                $"Unmet demand today: {(shortages.Length == 0 ? "none" : shortages)}\n{stock}{civic}";
         }));
+        if (c.Relations is { Length: > 0 })
+            settlements.Text += "\n\nDIPLOMATIC RELATIONS\n" + string.Join("\n", c.Relations.Select(r =>
+                $"{r.FirstPortId} / {r.SecondPortId}: {SimulationCore.RelationStatus(r.Standing)} ({r.Standing:+0;-0;0})"));
         offers = Core.DeliveryOffers();
         offerChoice.Clear();
         foreach (var o in offers)
@@ -232,7 +238,7 @@ public partial class CampaignConsole : Control
         else if (s.Voyage is { } leg)
             route.Text = FormattableString.Invariant($"Committed transfer: departure day {leg.DepartureSecond / 86400.0:F2} | arrival day {leg.ArrivalSecond / 86400.0:F2} | Planned burn {(leg.DepartureFuelGrams + leg.ArrivalFuelGrams) / 1000.0:F1} kg");
         market.Text = c.Docked ? $"Treasury: {port.Credits} credits\n" + string.Join("\n", Enum.GetValues<Cargo>().Select(k =>
-            $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available, {port.CreditsPerKg.Get(k)} credits/kg")) : "Market unavailable until docking.";
+            $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available | Buy {Core.QuoteMarket(k, true)} / Sell {Core.QuoteMarket(k, false)} CR/kg")) : "Market unavailable until docking.";
         RefreshSettlements(s);
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
             string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}"));
@@ -243,7 +249,9 @@ public partial class CampaignConsole : Control
             h.Kind is HistoryKind.CampaignStarted or HistoryKind.VoyageScheduled or HistoryKind.Departed or HistoryKind.Arrived
                 or HistoryKind.SettlementDocked or HistoryKind.CargoTraded or HistoryKind.InfrastructureBuilt or HistoryKind.CrewBorn
                 or HistoryKind.EngineeringSuccession or HistoryKind.SuppliesExhausted or HistoryKind.SettlementShortage
-                or HistoryKind.SettlementRecovery or HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired).TakeLast(24).Select(h =>
+                or HistoryKind.SettlementRecovery or HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired
+                or HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered
+                or HistoryKind.DiplomaticRelationsChanged or HistoryKind.ShipReputationChanged).TakeLast(24).Select(h =>
                     $"Day {h.Second / 86400.0:F1} | {h.Kind}: {h.Detail}"));
     }
 
@@ -279,7 +287,9 @@ public partial class CampaignConsole : Control
                 end.History.Count(h => h.Kind == HistoryKind.SettlementDocked) != 2 ||
                 end.Economy!.Design.GenerationWatts != start.Economy!.Design.GenerationWatts + 500 ||
                 end.Campaign.Contracts!.Single(x => x.Id == contractId).Status != ContractStatus.Delivered ||
-                end.Campaign.Settlements.Any(s => s.Industry!.DaysOperated <= 0))
+                end.Campaign.Settlements.Any(s => s.Industry!.DaysOperated <= 0) ||
+                end.Campaign.Settlements.Single(s => s.Id == "mars").Governance!.ShipReputation != 10 ||
+                end.Campaign.Relations is not { Length: 1 })
                 throw new InvalidOperationException("Campaign continuity failed.");
             Refresh();
             GD.Print("CAMPAIGN_SMOKE_PASSED");
