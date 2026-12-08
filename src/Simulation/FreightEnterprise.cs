@@ -29,7 +29,7 @@ public sealed partial class SimulationCore
             if (p.Industry == null || p.Credits < capitalPerPort) continue;
             ports[i] = p with { Credits = p.Credits - capitalPerPort };
             companies.Add(new FreightEnterprise(p.Id, state.Second, capitalPerPort, capitalPerPort));
-            Record(HistoryKind.EnterpriseFounded, $"{p.Id}: {capitalPerPort} credits of founding capital.");
+            Record(HistoryKind.EnterpriseFounded, $"{p.Id}: {capitalPerPort} credits of founding capital.", new HistorySubjects(PortId: p.Id));
         }
         state = state with { Campaign = c with { Settlements = ports, Enterprises = companies.ToArray() } };
     }
