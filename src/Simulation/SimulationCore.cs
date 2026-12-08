@@ -9,11 +9,11 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision, CrewAgencyEnabled, CrewConcernRaised, CrewConcernResolved, CrewRestGranted, CrewProjectCompleted, CrewPriorityChanged, CrewAmbitionChanged, CollectiveAgencyEnabled, AssociationFormed, AssociationSupportChanged, AssociationPetitionResponded, AssociationPetitionOutcome, AssociationEnded, ShipConstitutionFounded, CharterBallotOpened, CharterBallotResolved, CharterRestEnforced, CharterRationsEnforced }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision, CrewAgencyEnabled, CrewConcernRaised, CrewConcernResolved, CrewRestGranted, CrewProjectCompleted, CrewPriorityChanged, CrewAmbitionChanged, CollectiveAgencyEnabled, AssociationFormed, AssociationSupportChanged, AssociationPetitionResponded, AssociationPetitionOutcome, AssociationEnded, ShipConstitutionFounded, CharterBallotOpened, CharterBallotResolved, CharterRestEnforced, CharterRationsEnforced, ResearchEnabled, LaboratoryBuilt, ResearchAssigned, ResearchPaused, TechnologyDiscovered, TechnologyInstalled }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
-public enum CrewActivity { Routine, Maintenance, Rest, Study, Socialize }
+public enum CrewActivity { Routine, Maintenance, Rest, Study, Socialize, Research }
 public enum LifeStage { Adult, Child, Retired, Deceased }
 
 public sealed record CrewMember(string Id, string Name, string Role, long BirthSecond,
@@ -49,7 +49,7 @@ public sealed record WorldState(
     int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
     ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
     VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History,
-    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null, CampaignState? Campaign = null, bool CrewAgencyEnabled = false, CrewAssociation[]? Associations = null, ShipConstitution? Constitution = null)
+    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null, CampaignState? Campaign = null, bool CrewAgencyEnabled = false, CrewAssociation[]? Associations = null, ShipConstitution? Constitution = null, ResearchState? Research = null)
 {
     public decimal FoodGrams => FoodUnits / 86400m;
     public decimal WaterGrams => WaterUnits / 86400m;
@@ -80,7 +80,7 @@ public sealed partial class SimulationCore
     {
         Validate(snapshot);
         state = snapshot with { Crew = snapshot.Crew.ToArray(), History = Array.Empty<HistoryEvent>(),
-            Maintenance = CloneMaintenance(snapshot.Maintenance), Campaign = CloneCampaign(snapshot.Campaign), Associations = CloneAssociations(snapshot.Associations), Constitution = CloneConstitution(snapshot.Constitution) };
+            Maintenance = CloneMaintenance(snapshot.Maintenance), Campaign = CloneCampaign(snapshot.Campaign), Associations = CloneAssociations(snapshot.Associations), Constitution = CloneConstitution(snapshot.Constitution), Research = CloneResearch(snapshot.Research) };
         history = new List<HistoryEvent>(snapshot.History);
     }
 
@@ -95,7 +95,7 @@ public sealed partial class SimulationCore
 
     public static SimulationCore Restore(WorldState snapshot) => new(snapshot);
     public WorldState Snapshot() => state with { Crew = state.Crew.ToArray(), History = history.ToArray(),
-        Maintenance = CloneMaintenance(state.Maintenance), Campaign = CloneCampaign(state.Campaign), Associations = CloneAssociations(state.Associations), Constitution = CloneConstitution(state.Constitution) };
+        Maintenance = CloneMaintenance(state.Maintenance), Campaign = CloneCampaign(state.Campaign), Associations = CloneAssociations(state.Associations), Constitution = CloneConstitution(state.Constitution), Research = CloneResearch(state.Research) };
 
     private static long ToUnits(long grams)
     {
@@ -173,6 +173,7 @@ public sealed partial class SimulationCore
                 if (state.CrewAgencyEnabled) ResolveCrewAgency();
                 if (state.Associations != null) ResolveCollectiveAgency();
                 if (state.Constitution != null) ResolveShipConstitution();
+                if (state.Research != null) ResolveResearch();
                 if (state.Campaign != null) ResolveSettlements();
             }
             ProcessBoundary();
@@ -283,7 +284,7 @@ public sealed partial class SimulationCore
         };
         int Willingness(CrewMember p) =>
             WorkOutput(p, true) + Preference(p) + urgency - p.Fatigue - 15 + (p.Agency?.CaptainTrust ?? 0) / 5;
-        var candidates = state.Crew.Where(p => p.LifeStage == LifeStage.Adult && !Protected(p) && p.Fatigue < (urgency == 60 ? 95 : 75) && Willingness(p) > 0)
+        var candidates = state.Crew.Where(p => p.LifeStage == LifeStage.Adult && !Protected(p) && !ResearchReserved(state, p) && p.Fatigue < (urgency == 60 ? 95 : 75) && Willingness(p) > 0)
             .OrderBy(p => p.Id, StringComparer.Ordinal).ToArray();
         string? lead = null, assistant = null;
         int best = 0;
@@ -391,6 +392,8 @@ public sealed partial class SimulationCore
             }
             if (i == lead || i == assistant)
                 crew[i] = p with { Fatigue = Math.Min(100, p.Fatigue + 25), LastActivity = CrewActivity.Maintenance };
+            else if (ResearchReserved(state, p))
+                crew[i] = p with { LastActivity = CrewActivity.Research };
             else if (Protected(p) || p.Fatigue >= 40 || p.Priority == CrewPriority.Rest)
                 crew[i] = p with { Fatigue = Math.Max(0, p.Fatigue - 35), LastActivity = CrewActivity.Rest };
             else if (p.Priority == CrewPriority.Learning)
@@ -575,6 +578,7 @@ public sealed partial class SimulationCore
         ValidateCollectiveAgency(s);
         ValidateShipConstitution(s);
         ValidateEconomy(s);
+        ValidateResearch(s);
         ValidateCampaign(s);
         long living = s.Crew.LongCount(c => c.IsAlive);
         // Check the normal rate too, so switching policies cannot overflow.
