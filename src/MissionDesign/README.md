@@ -24,7 +24,7 @@ At the default Earth-Mars parameters: approximately 258.87 days in flight, 5.594
 
 ## Scope and limitations
 
-This is a simplified two-body Hohmann model, not an ephemeris or full mission optimizer. No inclination changes, eccentric planetary orbits, finite burn durations, planetary escape/capture, flybys, dry mass constraints or propellant reserves are modeled. The phase is supplied by the user, not retrieved from real planetary ephemerides. The C# planner accepts circular XY-plane orbits around a shared central body only. It requires equal gravitational parameters, but callers must ensure the bodies really share the same center and epoch. The browser is a reference implementation, not a direct Godot UI. No game scene or crew resource system is wired automatically.
+This is a simplified two-body Hohmann model, not an ephemeris or full mission optimizer. No inclination changes, eccentric planetary orbits, finite burn durations, planetary escape/capture, flybys, dry mass constraints or propellant reserves are modeled. The phase is supplied by the user, not retrieved from real planetary ephemerides. The C# planner accepts circular XY-plane orbits around a shared central body only. It requires equal gravitational parameters, but callers must ensure the bodies really share the same center and epoch. The browser is a reference implementation, not a direct Godot UI. The separate Godot voyage scene now connects the orbital model to the deterministic Simulation Core; the original flight scene remains the default.
 
 ## Godot mission integration
 
@@ -51,7 +51,7 @@ For a shared simulation clock, pass zero as the simulation rate and call
 `SeekMission(elapsedSeconds)` from that clock. The elapsed time is relative to
 the planning epoch, not wall-clock time. For a fuel estimate in kilograms with
 source orbits in kilometers, use `mission.PropellantMass(wetMassKg, ispSeconds, 1000)`.
-The result is ideal propellant expenditure only; no inventory is deducted.
+The standalone orbital API returns an ideal estimate; MissionSimulation converts the two burns to integer grams and the Simulation Core deducts each burn at its scheduled boundary.
 
 The shared Kepler orbit implementation now uses the focus-relative ellipse
 coordinates and a bounded anomaly solver. This changes previously incorrect
@@ -61,3 +61,36 @@ Godot regression coverage lives in
 `Godot.Tests/test/src/TransferMissionTests.cs`. Run `npm run test:godot` with
 the repository's Godot executable and .NET SDK available. The browser
 reference values serve as cross-language regression targets.
+
+## Play the voyage
+
+Build the actual Godot project, then open the separate voyage scene:
+
+```sh
+dotnet build Godot/TBDSpaceRPG.csproj
+godot --path Godot res://Scenes/VoyageLab.tscn
+```
+
+Use the installed Godot .NET executable (or the repository's downloaded
+`./godot/godot`). Configure the starting stores, mass, specific impulse and
+planetary phase, and start an expedition. Advance one day, thirty days or to
+the next mission boundary. The clock stops if supplies cannot support another
+whole simulation second. The orbital plot and history derive from the same
+saved simulation state.
+
+Save and load use a separate versioned file in Godot's user directory.
+The debug supply grant is deliberately not a real station economy; it permits
+testing recovery from resource shortages. Starting a new expedition replaces
+the in-memory state, not the saved file.
+
+The first six named crew members and their birth times are persistent data,
+not yet autonomous characters. Consumption rates are provisional gameplay
+assumptions; no recycling, spoilage, life-support engineering, dry-mass model,
+or crew health consequences are implemented. Fuel estimates hold non-propellant
+mass constant for burn planning, even though food and water stocks change.
+The UI is a separate acceptance-test scene, not a replacement for the main
+flight scene.
+
+Run the engine-independent regression executable with
+`dotnet run --project csharp/SimulationCore.Tests/SimulationCore.Tests.csproj`.
+The Godot test suite also includes an end-to-end transfer/snapshot test.
