@@ -132,13 +132,12 @@ public sealed partial class SimulationCore
             // A missed session does not dissolve a long-term mentorship.
             if (incumbent != null && (incumbent.Fatigue >= 75 || used.Contains(incumbent.Id)))
                 continue;
-            var teacher = incumbent ?? crew.Where(c => Qualified(c) &&
-                c.Fatigue < 75 && !used.Contains(c.Id))
+            var teacher = incumbent ?? crew.Where(c => Qualified(c) && !used.Contains(c.Id))
                 .OrderByDescending(c => c.Id == state.LifeCycles!.ChiefEngineerId)
                 .ThenByDescending(c => c.Id == student.ParentOneId || c.Id == student.ParentTwoId)
                 .ThenByDescending(c => c.EngineeringSkill).ThenBy(c => c.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
-            if (teacher == null) continue;
+            if (teacher == null || teacher.Fatigue >= 75) continue;
             used.Add(teacher.Id);
             if (student.MentorId != teacher.Id)
                 Record(HistoryKind.MentorAssigned, $"{teacher.Id} mentors {student.Id}");
