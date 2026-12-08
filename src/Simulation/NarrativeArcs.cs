@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -31,6 +31,8 @@ public sealed partial class SimulationCore
             })) == true;
         bool crewOnly = x.PortId == null && x.ContractId == null && x.AssociationId == null && x.BallotId == null;
         bool portOnly = x.CrewId == null && x.OtherCrewId == null && x.AssociationId == null;
+        if (x.TechnologyId != null && e.Kind is not (HistoryKind.ResearchAssigned or HistoryKind.ResearchPaused or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled))
+            throw new InvalidDataException("Unexpected technology history subject.");
         bool valid = e.Kind switch
         {
             HistoryKind.CrewBorn or HistoryKind.CrewMatured or HistoryKind.CrewRetired or HistoryKind.CrewDied or
@@ -54,6 +56,12 @@ public sealed partial class SimulationCore
                 x.CrewId == null && x.OtherCrewId == null && x.PortId == null && x.ContractId == null && x.AssociationId == null &&
                 x.BallotId != null && s.Constitution?.Ballots?.Any(b => b.Id == x.BallotId &&
                     (e.Kind == HistoryKind.CharterBallotOpened ? e.Second == b.OpenedSecond : b.Status != BallotStatus.Open && e.Second == b.ClosesSecond)) == true,
+            HistoryKind.ResearchAssigned or HistoryKind.ResearchPaused or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled =>
+                x.OtherCrewId == null && x.PortId == null && x.ContractId == null && x.AssociationId == null && x.BallotId == null &&
+                (e.Kind == HistoryKind.ResearchAssigned ? Crew(x.CrewId) : x.CrewId == null) &&
+                x.TechnologyId != null && s.Research?.Knowledge.Any(k => k.Technology == x.TechnologyId &&
+                    (e.Kind == HistoryKind.TechnologyDiscovered ? k.DiscoveredSecond == e.Second :
+                    e.Kind == HistoryKind.TechnologyInstalled ? k.InstalledSecond == e.Second : true)) == true,
             _ => false
         };
         if (!valid) throw new InvalidDataException("Invalid structured history subjects.");
@@ -88,6 +96,8 @@ public sealed partial class SimulationCore
                         if (id != null && id != person.Id) links.Add(CrewArcId(id));
                 foreach (var a in s.Associations ?? Array.Empty<CrewAssociation>())
                     if (a.Participants.Contains(person.Id)) links.Add("association:" + a.Id);
+                foreach (var e in events.Where(e => e.Subjects!.TechnologyId != null))
+                    links.Add("technology:" + e.Subjects!.TechnologyId);
                 string summary = FormattableString.Invariant(
                     $"{person.Name} | Generation {person.Generation + 1} | {person.LifeStage} | Age {person.AgeYearsAt(s.Second)} | Engineering {person.EngineeringSkill}/100.");
                 if (person.MentorId != null)
@@ -193,6 +203,21 @@ public sealed partial class SimulationCore
                     $"; {b.Votes.Count(v => v.Support)}/{b.Votes.Length} eligible residents voted in favor."),
                 milestones, new[] { "association:" + b.AssociationId }.Concat((b.Votes ?? Array.Empty<CivicVote>())
                     .Select(v => CrewArcId(v.CrewId))).ToArray()));
+        }
+        foreach (var entry in s.Research?.Knowledge ?? Array.Empty<TechnologyRecord>())
+        {
+            var events = tagged.Where(e => e.Subjects!.TechnologyId == entry.Technology).ToArray();
+            if (events.Length == 0 && entry.ResearchSeconds == 0) continue;
+            var spec = ResearchSpecification(entry.Technology);
+            string summary = FormattableString.Invariant(
+                $"{entry.ResearchSeconds / 86400.0:F1}/{spec.RequiredDays} research days; ") +
+                (entry.DiscoveredSecond == null ? "not discovered" : entry.InstalledSecond == null ? "knowledge archived, not installed" :
+                    TechnologyOperational(s, entry.Technology) ? "installed and operational" : "knowledge retained, installed capability suspended");
+            arcs.Add(new NarrativeArc("technology:" + entry.Technology, NarrativeArcKind.TechnologyDevelopment,
+                entry.DiscoveredSecond == null ? NarrativeArcStatus.Developing : NarrativeArcStatus.Completed,
+                "Technology: " + entry.Technology, summary, events.Select(EventMilestone).ToArray(),
+                events.Where(e => e.Subjects!.CrewId != null).Select(e => CrewArcId(e.Subjects!.CrewId!))
+                    .Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray()));
         }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
