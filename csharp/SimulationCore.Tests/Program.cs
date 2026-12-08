@@ -1022,4 +1022,35 @@ var isolatedKnowledge = research.Snapshot();
 isolatedKnowledge.Research!.Knowledge[0] = isolatedKnowledge.Research.Knowledge[0] with { ResearchSeconds = -1 };
 Check(research.Snapshot().Research!.Knowledge[0].ResearchSeconds > 0, "knowledge arrays isolated");
 Reject<InvalidDataException>(() => SimulationCore.Restore(isolatedKnowledge), "invalid research record rejected");
+var knowledgeArc = research.GetNarrativeArcs().Single(a => a.Id == "technology:PrecisionFabrication");
+Check(knowledgeArc.Status == NarrativeArcStatus.Completed && knowledgeArc.RelatedArcIds.Contains("life:a"), "technology archive links actual researcher assignment");
+Check(knowledgeArc.Milestones.Any(m => m.Text.Contains("TechnologyDiscovered")) &&
+    knowledgeArc.Milestones.Any(m => m.Text.Contains("TechnologyInstalled")), "discovery and installation separately recorded");
+Check(unskilled.GetDirectorBrief().Encounters.Any(e => e.Id == "technology:PrecisionFabrication" &&
+    e.RelatedArcIds!.Contains(e.Id)), "lost capability creates grounded Director encounter");
+var agingResearch = SimulationCore.Create(new[] {
+    new CrewMember("expert", "Expert", "Engineer", -65 * Year + 35 * Day, EngineeringSkill: 90),
+    new CrewMember("operator", "Operator", "Technician", -25 * Year, EngineeringSkill: 10),
+    new CrewMember("grower", "Grower", "Scientist", -25 * Year, EngineeringSkill: 10),
+    new CrewMember("medic", "Medic", "Medic", -25 * Year, EngineeringSkill: 10)
+}, new ConsumptionRates(1000, 2000), 10000, 5000000, 0);
+agingResearch.EnableLifeCycles();
+agingResearch.AssignMaintenance("operator");
+agingResearch.EnableEconomy(design, 30000000, 1000000, 1000);
+agingResearch.EnableResearch();
+agingResearch.BuildLaboratory();
+agingResearch.StartResearch(Technology.PrecisionFabrication, "expert");
+agingResearch.AdvanceTo(30 * Day);
+agingResearch.InstallTechnology(Technology.PrecisionFabrication);
+Check(SimulationCore.TechnologyOperational(agingResearch.Snapshot(), Technology.PrecisionFabrication), "specialist maintains capability before retirement");
+agingResearch.AdvanceTo(35 * Day);
+var retiredResearch = agingResearch.Snapshot();
+Check(retiredResearch.Crew.Single(p => p.Id == "expert").LifeStage == LifeStage.Retired &&
+    retiredResearch.Maintenance!.ConditionBasisPoints >= SimulationCore.DegradedThreshold, "specialist retires with functioning infrastructure");
+Check(!SimulationCore.TechnologyOperational(retiredResearch, Technology.PrecisionFabrication) &&
+    retiredResearch.Research!.Knowledge[0].DiscoveredSecond == 30 * Day, "real demographic transition suspends capability but preserves knowledge");
+var recoveredTech = SimulationCore.Restore(retiredResearch with { Crew = retiredResearch.Crew.Select(p =>
+    p.Id == "operator" ? p with { EngineeringSkill = 60 } : p).ToArray() });
+Check(SimulationCore.TechnologyOperational(recoveredTech.Snapshot(), Technology.PrecisionFabrication), "replacement expertise restores capability without rediscovery");
+Check(recoveredTech.GetNarrativeArcs().Single(a => a.Id == "technology:PrecisionFabrication").Milestones.Length == 3, "technology history preserved across retirement and recovery");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
