@@ -21,6 +21,7 @@ public static class CampaignScenario
         core.EnableShipConstitution();
         core.EnableEconomy(new EconomyDesign(3000, 500, 1000, 800, 500, 6000, 90, 200,
             500000, 10000000, 10000), 12000000, 2000000, 5000);
+        core.EnableResearch();
         var earth = new Settlement("earth", "Earth orbital station", 149597870.7, 0,
             new CargoStock(10000000, 100000000, 200000000, 100000000, 20000000, 1000000),
             new CargoStock(4, 1, 2, 3, 5, 10), 1000000);
