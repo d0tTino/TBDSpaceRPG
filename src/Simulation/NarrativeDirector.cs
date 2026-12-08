@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace SpaceRpg.Simulation;
 
-public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract, GrantCrewRest, RestoreNormalRations, AcceptAssociationPetition, DeclineAssociationPetition }
+public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract, GrantCrewRest, RestoreNormalRations, AcceptAssociationPetition, DeclineAssociationPetition, BuyTechnologyLicense, SellTechnologyLicense }
 public sealed record DirectorFact(string Id, string Text);
 public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null,
     string? Preview = null);
@@ -175,6 +175,16 @@ public sealed partial class SimulationCore
                 "The discovery is preserved, but the installed equipment no longer provides its benefit. Restore system condition and retain qualified adult expertise.",
                 new[] { proof });
         }
+        foreach (var offer in TechnologyLicenseOffers())
+        {
+            string id = "license:" + offer.PortId + ":" + offer.Technology + ":" + (offer.ShipPurchases ? "buy" : "sell");
+            var proof = Fact(id, $"{offer.PortId}: {(offer.ShipPurchases ? "ship may purchase" : "station may purchase")} {offer.Technology} knowledge for {offer.Credits} credits.");
+            Add(id, 62, "Knowledge across civilizations",
+                "The local settlement offers a funded technology exchange. Knowledge transfers without transferring equipment; the recipient must still manufacture and operate the installation.",
+                new[] { proof }, new DirectorChoice("license", offer.ShipPurchases ? "Purchase knowledge" : "Sell knowledge",
+                    offer.ShipPurchases ? DirectorActionKind.BuyTechnologyLicense : DirectorActionKind.SellTechnologyLicense,
+                    offer.Technology.ToString()));
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -246,7 +256,7 @@ public sealed partial class SimulationCore
             HistoryKind.CrewRetired or HistoryKind.EngineeringSuccession or HistoryKind.CrewBondFormed or
             HistoryKind.CrewConflict or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
             HistoryKind.ContractDelivered or HistoryKind.ContractExpired or HistoryKind.CrewConcernRaised or
-            HistoryKind.CrewConcernResolved or HistoryKind.CrewProjectCompleted or HistoryKind.CrewAmbitionChanged or HistoryKind.CharterBallotResolved or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled).TakeLast(5).Reverse())
+            HistoryKind.CrewConcernResolved or HistoryKind.CrewProjectCompleted or HistoryKind.CrewAmbitionChanged or HistoryKind.CharterBallotResolved or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled or HistoryKind.SettlementTechnologyDiscovered or HistoryKind.SettlementTechnologyInstalled or HistoryKind.TechnologyLicensed).TakeLast(5).Reverse())
         {
             string id = "history:" + entry.Sequence.ToString(CultureInfo.InvariantCulture);
             var proof = Fact(id, Invariant($"Recorded day {entry.Second / 86400.0:F2}: {entry.Kind}: {entry.Detail}"));
@@ -308,6 +318,8 @@ public sealed partial class SimulationCore
             case DirectorActionKind.ReducedRations: SetRations(RationPolicy.Reduced); break;
             case DirectorActionKind.RestoreNormalRations: SetRations(RationPolicy.Normal); break;
             case DirectorActionKind.GrantCrewRest: GrantCrewRest(choice.Target!); break;
+            case DirectorActionKind.BuyTechnologyLicense: LicenseTechnology(Enum.Parse<Technology>(choice.Target!), true); break;
+            case DirectorActionKind.SellTechnologyLicense: LicenseTechnology(Enum.Parse<Technology>(choice.Target!), false); break;
             case DirectorActionKind.AcceptAssociationPetition: RespondToAssociation(choice.Target!, true); break;
             case DirectorActionKind.DeclineAssociationPetition: RespondToAssociation(choice.Target!, false); break;
             case DirectorActionKind.WaterFirst: SetPowerPolicy(PowerPolicy.WaterFirst); break;
