@@ -9,7 +9,7 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision, CrewAgencyEnabled, CrewConcernRaised, CrewConcernResolved, CrewRestGranted, CrewProjectCompleted, CrewPriorityChanged, CrewAmbitionChanged }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged, MaintenanceAssigned, SystemDegraded, SystemRestored, CrewManagementChanged, CrewConflict, CrewBondFormed, LifeCyclesEnabled, CrewBorn, CrewMatured, CrewRetired, CrewDied, MentorAssigned, EngineeringSuccession, EconomyEnabled, PowerPolicyChanged, InfrastructureBuilt, EconomyStocked, CampaignStarted, SettlementDocked, CargoTraded, SettlementIndustryEnabled, SettlementShortage, SettlementRecovery, ContractAccepted, ContractDelivered, ContractExpired, GovernanceEnabled, SettlementPolicyChanged, ConfidenceCrisis, ConfidenceRecovered, DiplomaticRelationsChanged, ShipReputationChanged, DirectorDecision, CrewAgencyEnabled, CrewConcernRaised, CrewConcernResolved, CrewRestGranted, CrewProjectCompleted, CrewPriorityChanged, CrewAmbitionChanged, CollectiveAgencyEnabled, AssociationFormed, AssociationSupportChanged, AssociationPetitionResponded, AssociationPetitionOutcome, AssociationEnded }
 public enum RationPolicy { Normal, Reduced }
 public enum CrewManagementMode { Manual, Autonomous, CaptainOrders }
 public enum CrewPriority { Duty, Learning, Social, Rest }
@@ -40,7 +40,7 @@ public sealed record TransferParameters(double OriginRadiusKm, double Destinatio
 public sealed record VoyageSchedule(
     string Destination, long StartSecond, long DepartureSecond, long ArrivalSecond,
     long DepartureFuelGrams, long ArrivalFuelGrams, TransferParameters? Transfer = null);
-public sealed record HistorySubjects(string? CrewId = null, string? OtherCrewId = null, string? PortId = null, string? ContractId = null);
+public sealed record HistorySubjects(string? CrewId = null, string? OtherCrewId = null, string? PortId = null, string? ContractId = null, string? AssociationId = null);
 public sealed record HistoryEvent(long Sequence, long Second, HistoryKind Kind, string Detail, HistorySubjects? Subjects = null);
 
 // Food and water are stored in gram-seconds (one gram = 86400 units).
@@ -49,7 +49,7 @@ public sealed record WorldState(
     int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
     ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
     VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History,
-    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null, CampaignState? Campaign = null, bool CrewAgencyEnabled = false)
+    RationPolicy Rations = RationPolicy.Normal, MaintenanceState? Maintenance = null, LifeCycleState? LifeCycles = null, EconomyState? Economy = null, CampaignState? Campaign = null, bool CrewAgencyEnabled = false, CrewAssociation[]? Associations = null)
 {
     public decimal FoodGrams => FoodUnits / 86400m;
     public decimal WaterGrams => WaterUnits / 86400m;
@@ -80,7 +80,7 @@ public sealed partial class SimulationCore
     {
         Validate(snapshot);
         state = snapshot with { Crew = snapshot.Crew.ToArray(), History = Array.Empty<HistoryEvent>(),
-            Maintenance = CloneMaintenance(snapshot.Maintenance), Campaign = CloneCampaign(snapshot.Campaign) };
+            Maintenance = CloneMaintenance(snapshot.Maintenance), Campaign = CloneCampaign(snapshot.Campaign), Associations = CloneAssociations(snapshot.Associations) };
         history = new List<HistoryEvent>(snapshot.History);
     }
 
@@ -95,7 +95,7 @@ public sealed partial class SimulationCore
 
     public static SimulationCore Restore(WorldState snapshot) => new(snapshot);
     public WorldState Snapshot() => state with { Crew = state.Crew.ToArray(), History = history.ToArray(),
-        Maintenance = CloneMaintenance(state.Maintenance), Campaign = CloneCampaign(state.Campaign) };
+        Maintenance = CloneMaintenance(state.Maintenance), Campaign = CloneCampaign(state.Campaign), Associations = CloneAssociations(state.Associations) };
 
     private static long ToUnits(long grams)
     {
@@ -170,6 +170,7 @@ public sealed partial class SimulationCore
                 if (activeMaintenance) ResolveMaintenanceShift();
                 if (state.LifeCycles != null) ResolveMentorship();
                 if (state.CrewAgencyEnabled) ResolveCrewAgency();
+                if (state.Associations != null) ResolveCollectiveAgency();
                 if (state.Campaign != null) ResolveSettlements();
             }
             ProcessBoundary();
@@ -565,6 +566,7 @@ public sealed partial class SimulationCore
 
         ValidateLifeCycles(s, ids);
         ValidateCrewAgency(s);
+        ValidateCollectiveAgency(s);
         ValidateEconomy(s);
         ValidateCampaign(s);
         long living = s.Crew.LongCount(c => c.IsAlive);
