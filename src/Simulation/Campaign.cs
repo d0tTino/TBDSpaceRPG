@@ -24,16 +24,16 @@ public sealed record CargoStock(long Food, long Water, long Propellant, long Pre
 
 // Station quantities are whole grams; ship quantities retain fractional gram-seconds.
 public sealed record Settlement(string Id, string Name, double RadiusKm, double EpochAngle,
-    CargoStock Stock, CargoStock CreditsPerKg, long Credits);
+    CargoStock Stock, CargoStock CreditsPerKg, long Credits, SettlementIndustry? Industry = null);
 public sealed record CampaignState(string PortId, bool Docked, long Credits, long DryMassGrams,
     long FuelCapacityGrams, long MaximumWetMassGrams, double SpecificImpulseSeconds,
-    Settlement[] Settlements);
+    Settlement[] Settlements, DeliveryContract[]? Contracts = null);
 public sealed partial class SimulationCore
 {
     public const double SolarMu = 132712440018.0;
 
     private static CampaignState? CloneCampaign(CampaignState? campaign) =>
-        campaign == null ? null : campaign with { Settlements = campaign.Settlements.ToArray() };
+        campaign == null ? null : campaign with { Settlements = campaign.Settlements.ToArray(), Contracts = campaign.Contracts?.ToArray() };
 
     public void EnableCampaign(string startPort, long credits, long dryMassGrams, long fuelCapacityGrams,
         long maximumWetMassGrams, double specificImpulseSeconds, Settlement[] settlements)
@@ -84,7 +84,9 @@ public sealed partial class SimulationCore
 
     // Positive kilograms buy from the docked port; negative kilograms sell.
     // Both inventories and both credit balances update in one validated command.
-    public void TradeCargo(Cargo cargo, long kilograms)
+    public void TradeCargo(Cargo cargo, long kilograms) => ExchangeCargo(cargo, kilograms, null);
+
+    private void ExchangeCargo(Cargo cargo, long kilograms, DeliveryContract? delivery)
     {
         var c = state.Campaign ?? throw new InvalidOperationException("No campaign.");
         if (!c.Docked) throw new InvalidOperationException("Trade requires docking.");
@@ -92,10 +94,15 @@ public sealed partial class SimulationCore
         long grams = checked(kilograms * 1000);
         int i = Array.FindIndex(c.Settlements, s => s.Id == c.PortId);
         var port = c.Settlements[i];
-        long price = checked(kilograms * port.CreditsPerKg.Get(cargo));
+        if (delivery == null && kilograms > 0 && (c.Contracts ?? Array.Empty<DeliveryContract>()).Any(x =>
+            x.Status == ContractStatus.Accepted && x.PortId == port.Id && x.Cargo == cargo))
+            throw new InvalidOperationException("Cannot buy contracted cargo at its delivery port while the contract is active.");
+        long unitPrice = port.CreditsPerKg.Get(cargo);
+        if (kilograms < 0 && port.Industry != null) unitPrice = Math.Max(1, unitPrice - unitPrice / 5);
+        long price = delivery == null ? checked(kilograms * unitPrice) : -delivery.RewardCredits;
         long stock = checked(port.Stock.Get(cargo) - grams);
         long shipCredits = checked(c.Credits - price);
-        long stationCredits = checked(port.Credits + price);
+        long stationCredits = delivery == null ? checked(port.Credits + price) : port.Credits;
         if (stock < 0 || shipCredits < 0 || stationCredits < 0)
             throw new InvalidOperationException("Insufficient inventory or credits.");
         var e = state.Economy!;
@@ -114,12 +121,16 @@ public sealed partial class SimulationCore
             throw new InvalidOperationException("Insufficient ship cargo.");
         var ports = c.Settlements.ToArray();
         ports[i] = port with { Stock = port.Stock.Set(cargo, stock), Credits = stationCredits };
-        candidate = candidate with { Campaign = c with { Credits = shipCredits, Settlements = ports } };
+        var contracts = delivery == null ? c.Contracts : c.Contracts!.Select(x => x.Id == delivery.Id
+            ? x with { Status = ContractStatus.Delivered, ResolvedSecond = state.Second } : x).ToArray();
+        candidate = candidate with { Campaign = c with { Credits = shipCredits, Settlements = ports, Contracts = contracts } };
         ValidateEconomy(candidate);
         ValidateCampaign(candidate);
         state = candidate;
         RecheckEconomyShortage();
-        Record(HistoryKind.CargoTraded, $"{port.Id}: {cargo} {kilograms:+0;-0} kg, credits {(-price):+0;-0;0}");
+        Record(delivery == null ? HistoryKind.CargoTraded : HistoryKind.ContractDelivered,
+            $"{port.Id}: {cargo} {kilograms:+0;-0} kg, credits {(-price):+0;-0;0}" +
+            (delivery == null ? "" : $"; contract={delivery.Id}"));
     }
 
     private static void ValidateCampaign(WorldState s)
@@ -138,11 +149,13 @@ public sealed partial class SimulationCore
                 p.Stock == null || p.CreditsPerKg == null || p.Credits < 0 ||
                 Enum.GetValues<Cargo>().Any(k => p.Stock.Get(k) < 0 || p.CreditsPerKg.Get(k) <= 0))
                 throw new InvalidDataException("Invalid settlement.");
+            ValidateIndustry(p, s.Second);
         }
         if (c.Settlements.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != c.Settlements.Length ||
             c.Settlements.Select(p => p.RadiusKm).Distinct().Count() != c.Settlements.Length ||
             !c.Settlements.Any(p => p.Id == c.PortId) || CampaignWetMass(s) > c.MaximumWetMassGrams)
             throw new InvalidDataException("Invalid campaign port or cargo mass.");
+        ValidateContracts(c, s.Second);
         if (s.Voyage == null)
         {
             if (!c.Docked || s.Stage != VoyageStage.Idle) throw new InvalidDataException("Invalid initial docking state.");
