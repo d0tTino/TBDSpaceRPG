@@ -39,6 +39,7 @@ public partial class CrewHistoryConsole : Control
         AddButton(saves, "Save habitat", () => core.Save(SavePath));
         AddButton(saves, "Load habitat", () => core = SimulationCore.Load(SavePath));
         AddButton(saves, "Reset scenario", Start);
+        AddButton(content, "Open habitat economy scenario", () => GetTree().ChangeSceneToFile("res://Scenes/HabitatEconomyLab.tscn"));
         AddButton(content, "Return to voyage console", () => GetTree().ChangeSceneToFile("res://Scenes/VoyageLab.tscn"));
         content.AddChild(new Label { Text = "REGISTER A BIRTH / SCENARIO COMMAND" });
         childName = new LineEdit { PlaceholderText = "Child name" };
