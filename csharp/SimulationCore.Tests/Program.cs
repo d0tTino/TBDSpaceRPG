@@ -535,7 +535,9 @@ Check(politics.Snapshot().Campaign!.Settlements[1].Governance!.ShipReputation ==
 Check(politics.Snapshot().History.Any(h => h.Kind == HistoryKind.ShipReputationChanged), "reputation history");
 politics.TradeCargo(Cargo.Water, -7000);
 politics.AdvanceTo(300 * Day);
-Check(politics.Snapshot().Campaign!.Settlements[1].Governance!.Policy == CivicPolicy.Normal, "healthy reserves end emergency policy");
+Check(politics.Snapshot().Campaign!.Settlements[1].Governance!.Policy == CivicPolicy.EmergencyConservation, "partial relief month retains emergency policy");
+politics.AdvanceTo(330 * Day);
+Check(politics.Snapshot().Campaign!.Settlements[1].Governance!.Policy == CivicPolicy.Normal, "full healthy review ends emergency policy");
 politics.AdvanceTo(780 * Day);
 var recoveredPolitics = politics.Snapshot();
 Check(recoveredPolitics.Second == 780 * Day, "long civic recovery scenario completes");
