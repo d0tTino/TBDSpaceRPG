@@ -156,6 +156,16 @@ public sealed partial class SimulationCore
                 "An association formed from actual shared concerns. A response affects its signatories; acceptance is evaluated against subsequent recovery. " +
                 "Review the ship's resource and labor constraints before committing.", new[] { proof, resources }, choices);
         }
+        foreach (var ballot in (s.Constitution?.Ballots ?? Array.Empty<CharterBallot>()).Where(b => b.Status == BallotStatus.Open))
+        {
+            string id = "charter:" + ballot.Id;
+            var proof = Fact(id, $"{ballot.Amendment}; sponsor {ballot.AssociationId}; closes day {ballot.ClosesSecond / SecondsPerDay}. Adult residents vote from recorded experience.");
+            Add(id, 93, "A binding constitutional vote",
+                ballot.Amendment == CharterAmendment.CompulsoryRest
+                    ? "If ratified, compulsory maintenance orders cannot assign residents at fatigue 75 or above. Existing exhausting orders are released."
+                    : "If ratified, reduced rations are allowed only while normal-ration food runway is below 30 days. Daily review restores normal rations when the exception ends.",
+                new[] { proof });
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -227,7 +237,7 @@ public sealed partial class SimulationCore
             HistoryKind.CrewRetired or HistoryKind.EngineeringSuccession or HistoryKind.CrewBondFormed or
             HistoryKind.CrewConflict or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
             HistoryKind.ContractDelivered or HistoryKind.ContractExpired or HistoryKind.CrewConcernRaised or
-            HistoryKind.CrewConcernResolved or HistoryKind.CrewProjectCompleted or HistoryKind.CrewAmbitionChanged).TakeLast(5).Reverse())
+            HistoryKind.CrewConcernResolved or HistoryKind.CrewProjectCompleted or HistoryKind.CrewAmbitionChanged or HistoryKind.CharterBallotResolved).TakeLast(5).Reverse())
         {
             string id = "history:" + entry.Sequence.ToString(CultureInfo.InvariantCulture);
             var proof = Fact(id, Invariant($"Recorded day {entry.Second / 86400.0:F2}: {entry.Kind}: {entry.Detail}"));
@@ -242,6 +252,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("charter:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("association:", StringComparison.Ordinal))
                 return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("concern:", StringComparison.Ordinal))
