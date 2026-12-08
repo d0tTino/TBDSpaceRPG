@@ -1053,4 +1053,83 @@ var recoveredTech = SimulationCore.Restore(retiredResearch with { Crew = retired
     p.Id == "operator" ? p with { EngineeringSkill = 60 } : p).ToArray() });
 Check(SimulationCore.TechnologyOperational(recoveredTech.Snapshot(), Technology.PrecisionFabrication), "replacement expertise restores capability without rediscovery");
 Check(recoveredTech.GetNarrativeArcs().Single(a => a.Id == "technology:PrecisionFabrication").Milestones.Length == 3, "technology history preserved across retirement and recovery");
+// Independent station technology and funded knowledge exchange.
+SimulationCore ResearchPorts()
+{
+    var result = Colony();
+    result.EnableResearch();
+    var stocks = earth.Stock with { Food = 1000000, Water = 10000000, Parts = 100000 };
+    result.EnableCampaign("earth", 1000000, 20000000, 30000000, 150000000, 3000,
+        new[] { earth with { Stock = stocks }, mars with { Stock = stocks } });
+    var capacity = new CargoStock(100000000, 100000000, 300000000, 100000000, 100000000, 10000000);
+    var targets = new CargoStock(100000, 2000000, 1000000, 1000000, 1000000, 10000);
+    var output = new CargoStock(10000, 20000, 0, 0, 0, 1000);
+    foreach (var id in new[] { "earth", "mars" })
+        result.EnableSettlementIndustry(id, 10, output, new CargoStock(0, 0, 0, 0, 0, 0), capacity, targets);
+    result.EnableSettlementResearch("earth", 1, 2000);
+    result.EnableSettlementResearch("mars", 2, 1000);
+    return result;
+}
+var sciencePorts = ResearchPorts();
+Reject<InvalidOperationException>(() => sciencePorts.LicenseTechnology(Technology.PrecisionFabrication, true), "cannot license unknown research");
+sciencePorts.AdvanceTo(Day);
+Check(sciencePorts.Snapshot().Campaign!.Settlements[0].Stock.Material == earth.Stock.Material - 2000, "station research consumes actual material");
+var scienceClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(sciencePorts))!);
+sciencePorts.AdvanceTo(30 * Day + 123);
+for (long t = Day + 56789; t < 30 * Day + 123; t += 56789) scienceClone.AdvanceTo(t);
+scienceClone.AdvanceTo(30 * Day + 123);
+Check(Canonical(sciencePorts) == Canonical(scienceClone), "independent research partition and reload invariant");
+var scienceStart = sciencePorts.Snapshot();
+Check(scienceStart.Campaign!.Settlements[0].Research!.Knowledge[0].KnownSecond == 30 * Day &&
+    scienceStart.Campaign.Settlements[1].Research!.Knowledge[0].KnownSecond == null, "civilizations progress at different rates");
+Check(scienceStart.Campaign.Settlements[0].Research!.Knowledge[0].InstalledSecond == null, "discovery separate from installation");
+Check(sciencePorts.TechnologyLicenseOffers().Single().Credits == 15000, "known technology creates local funded offer");
+sciencePorts.LicenseTechnology(Technology.PrecisionFabrication, true);
+var licensedShip = sciencePorts.Snapshot();
+Check(licensedShip.Campaign!.Credits == scienceStart.Campaign.Credits - 15000 &&
+    licensedShip.Campaign.Settlements[0].Credits == scienceStart.Campaign.Settlements[0].Credits + 15000, "license conserves both treasuries");
+Check(licensedShip.Research!.Knowledge[0].LicensedFrom == "earth" &&
+    licensedShip.Research.Knowledge[0].ResearchSeconds == 0 &&
+    licensedShip.Research.Knowledge[0].InstalledSecond == null, "licensed knowledge does not fabricate research or equipment");
+Reject<InvalidOperationException>(() => sciencePorts.LicenseTechnology(Technology.PrecisionFabrication, true), "duplicate license rejected");
+sciencePorts.InstallTechnology(Technology.PrecisionFabrication);
+Check(SimulationCore.TechnologyOperational(sciencePorts.Snapshot(), Technology.PrecisionFabrication), "licensed blueprint still requires real installation");
+var scienceLeg = transfer with { WetMassGrams = (long)Math.Ceiling(SimulationCore.CampaignWetMass(sciencePorts.Snapshot())) };
+sciencePorts.ScheduleVoyage("mars", 0, Day, 0, 0, scienceLeg);
+Check(sciencePorts.TechnologyLicenseOffers().Length == 0, "no remote licenses while in transit");
+sciencePorts.AdvanceTo(31 * Day + 123);
+sciencePorts.DockAtArrival();
+var priorSale = sciencePorts.Snapshot();
+sciencePorts.LicenseTechnology(Technology.PrecisionFabrication, false);
+var soldKnowledge = sciencePorts.Snapshot();
+Check(soldKnowledge.Campaign!.Credits == priorSale.Campaign!.Credits + 10000 &&
+    soldKnowledge.Campaign.Settlements[1].Credits == priorSale.Campaign.Settlements[1].Credits - 10000, "station funds purchased knowledge");
+Check(soldKnowledge.Campaign.Settlements[1].Research!.Knowledge[0].Licensed &&
+    soldKnowledge.Campaign.Settlements[1].Research!.Knowledge[0].ResearchDays == 31 &&
+    soldKnowledge.Campaign.Settlements[1].Research!.Knowledge[0].InstalledSecond == null, "station retains actual partial research on licensing");
+Reject<InvalidOperationException>(() => sciencePorts.LicenseTechnology(Technology.PrecisionFabrication, false), "cannot resell already known blueprint");
+sciencePorts.AdvanceTo(32 * Day);
+Check(SimulationCore.StationTechnologyOperational(sciencePorts.Snapshot().Campaign!.Settlements[1], Technology.PrecisionFabrication), "licensed station pays for installation");
+Check(sciencePorts.Snapshot().Campaign!.Settlements[1].Stock.Material == soldKnowledge.Campaign.Settlements[1].Stock.Material - 100000, "station installation costs finite material");
+Check(Canonical(sciencePorts) == Canonical(SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(sciencePorts))!)), "license provenance survives save");
+var fakeLicense = sciencePorts.Snapshot();
+Reject<InvalidDataException>(() => SimulationCore.Restore(fakeLicense with { Campaign = fakeLicense.Campaign! with { Licenses = Array.Empty<TechnologyLicense>() } }), "unproven licensed knowledge rejected");
+fakeLicense.Campaign!.Settlements[0].Research!.Knowledge[0] = new StationTechnology(Technology.PrecisionFabrication);
+Check(sciencePorts.Snapshot().Campaign!.Settlements[0].Research!.Knowledge[0].KnownSecond != null, "station research snapshot isolated");
+var autonomousScience = ResearchPorts();
+autonomousScience.AdvanceTo(92 * Day);
+var earlyScience = autonomousScience.Snapshot();
+Check(SimulationCore.StationTechnologyOperational(earlyScience.Campaign!.Settlements[0], Technology.AdvancedRecycling) &&
+    !SimulationCore.StationTechnologyOperational(earlyScience.Campaign.Settlements[1], Technology.AdvancedRecycling), "independent technological divergence");
+var waterBeforeScience = earlyScience.Campaign.Settlements[0].Stock.Water;
+var partsBeforeScience = earlyScience.Campaign.Settlements[0].Stock.Parts;
+autonomousScience.AdvanceTo(93 * Day);
+Check(autonomousScience.Snapshot().Campaign!.Settlements[0].Stock.Water == waterBeforeScience + 600, "advanced station recycling saves actual water");
+Check(autonomousScience.Snapshot().Campaign!.Settlements[0].Stock.Parts == partsBeforeScience + 1250, "station fabrication improves actual output");
+autonomousScience.AdvanceTo(730 * Day);
+Check(autonomousScience.Snapshot().Campaign!.Settlements.All(p => p.Research!.Knowledge.All(k => k.InstalledSecond != null)), "two years independent research and deployment");
+var stressedScience = LivingMarkets();
+stressedScience.EnableSettlementResearch("mars", 1, 1000);
+stressedScience.AdvanceTo(10 * Day);
+Check(stressedScience.Snapshot().Campaign!.Settlements[1].Research!.Knowledge[0].ResearchDays == 0, "essential shortage suspends station research");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
