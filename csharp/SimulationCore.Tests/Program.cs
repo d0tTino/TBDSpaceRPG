@@ -951,4 +951,75 @@ Check(inheritedCharter.Constitution!.RationSafeguard && inheritedCharter.Constit
 var inheritedReload = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(charter))!);
 Check(inheritedReload.GetNarrativeArcs().Single(a => a.Id == "charter:" + rationBallot.Id).Status == NarrativeArcStatus.Completed, "constitutional archive survives generations");
 Reject<InvalidOperationException>(() => inheritedReload.SetRations(RationPolicy.Reduced), "inherited institution still binds captain");
+// Discoveries survive practical loss of skills and equipment; research is not free.
+SimulationCore ResearchColony(EconomyDesign? custom = null, long material = 1000000)
+{
+    var result = Colony(custom, material: material);
+    result.AssignMaintenance("b");
+    result.EnableResearch();
+    result.BuildLaboratory();
+    return result;
+}
+var research = ResearchColony();
+Check(research.Snapshot().Research!.LaboratoryBuilt && research.Snapshot().Economy!.MaterialUnits == 950000 * Day, "laboratory costs real material");
+Reject<InvalidOperationException>(() => research.StartResearch(Technology.AdvancedRecycling, "a"), "research prerequisite enforced");
+Reject<InvalidOperationException>(() => research.StartResearch(Technology.PrecisionFabrication, "b"), "unqualified specialist rejected");
+Reject<InvalidOperationException>(() => research.InstallTechnology(Technology.PrecisionFabrication), "cannot install undiscovered technology");
+research.StartResearch(Technology.PrecisionFabrication, "a");
+var researchFlow = research.EconomyForecast();
+Check(researchFlow.AdultOperators == 2 && researchFlow.ResearchWatts == 200, "research reserves labor and surplus power");
+Check(researchFlow.EssentialWatts + researchFlow.FoodWatts + researchFlow.RecyclerWatts + researchFlow.WorkshopWatts + researchFlow.ResearchWatts <= researchFlow.GenerationWatts, "research obeys power budget");
+research.AdvanceTo(15 * Day + 123);
+var halfway = research.Snapshot();
+Check(halfway.Research!.Knowledge[0].ResearchSeconds == 15 * Day + 123, "exact research progress");
+var researchClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(research))!);
+research.AdvanceTo(30 * Day);
+for (long t = halfway.Second + 17777; t < 30 * Day; t += 17777) researchClone.AdvanceTo(t);
+researchClone.AdvanceTo(30 * Day);
+Check(Canonical(research) == Canonical(researchClone), "research time partition and save invariant");
+var discovered = research.Snapshot();
+Check(discovered.Research!.Knowledge[0].DiscoveredSecond == 30 * Day && discovered.Research.ActiveProject == null, "discovery archived and researcher released");
+Check(discovered.Economy!.ConstructionUsedUnits == 65000m * Day, "prototype material retained in ship mass");
+Check(discovered.Economy.MaterialUnits + discovered.Economy.ConstructionUsedUnits + discovered.Economy.PartsProducedUnits == 1000000m * Day, "research construction and manufacturing conserve material");
+var beforeUpgrade = research.EconomyForecast().PartsProduction;
+research.InstallTechnology(Technology.PrecisionFabrication);
+Check(research.EconomyForecast().PartsProduction == beforeUpgrade * 5 / 4, "precision fabrication improves actual workshop throughput");
+research.StartResearch(Technology.AdvancedRecycling, "a");
+research.AdvanceTo(90 * Day);
+Check(research.Snapshot().Research!.Knowledge[1].DiscoveredSecond == 90 * Day, "prerequisite unlocks advanced recycling");
+var beforeRecovery = research.EconomyForecast().WaterRecovery;
+research.InstallTechnology(Technology.AdvancedRecycling);
+Check(research.EconomyForecast().WaterRecovery > beforeRecovery, "installed recycling reduces water loss");
+var techSnapshot = research.Snapshot();
+Check(techSnapshot.Economy!.ConstructionUsedUnits == 160000m * Day, "installation and prototypes retain material");
+var unskilled = SimulationCore.Restore(techSnapshot with { Crew = techSnapshot.Crew.Select(p => p with { EngineeringSkill = 10 }).ToArray(),
+    LifeCycles = techSnapshot.LifeCycles! with { ChiefEngineerId = null } });
+Check(!SimulationCore.TechnologyOperational(unskilled.Snapshot(), Technology.PrecisionFabrication) &&
+    unskilled.Snapshot().Research!.Knowledge[0].DiscoveredSecond != null, "knowledge survives loss of expertise");
+Check(unskilled.EconomyForecast().PartsProduction < research.EconomyForecast().PartsProduction, "lost expertise suspends production benefit");
+var degradedTech = SimulationCore.Restore(techSnapshot with { Maintenance = techSnapshot.Maintenance! with { ConditionBasisPoints = 5999 } });
+Check(!SimulationCore.TechnologyOperational(degradedTech.Snapshot(), Technology.AdvancedRecycling), "degraded plant suspends technology benefit");
+var lowPowerResearch = ResearchColony(design with { GenerationWatts = 2800 });
+lowPowerResearch.StartResearch(Technology.PrecisionFabrication, "a");
+lowPowerResearch.AdvanceTo(Day);
+Check(lowPowerResearch.Snapshot().Research!.Knowledge[0].ResearchSeconds == 0, "no surplus power no research");
+lowPowerResearch.BuildInfrastructure(Infrastructure.SolarArray);
+lowPowerResearch.AdvanceTo(2 * Day);
+Check(lowPowerResearch.Snapshot().Research!.Knowledge[0].ResearchSeconds == Day, "power expansion resumes research");
+lowPowerResearch.PauseResearch();
+lowPowerResearch.AdvanceTo(3 * Day);
+Check(lowPowerResearch.Snapshot().Research!.Knowledge[0].ResearchSeconds == Day, "paused progress retained");
+var scarceResearch = ResearchColony(material: 50500);
+scarceResearch.StartResearch(Technology.PrecisionFabrication, "a");
+var scarceClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(scarceResearch))!);
+scarceResearch.AdvanceTo(2 * Day);
+for (long t = 12347; t < 2 * Day; t += 12347) scarceClone.AdvanceTo(t);
+scarceClone.AdvanceTo(2 * Day);
+Check(Canonical(scarceResearch) == Canonical(scarceClone), "competing material allocation partition invariant");
+Check(scarceResearch.Snapshot().Research!.Knowledge[0].ResearchSeconds == Day &&
+    scarceResearch.Snapshot().Economy!.MaterialUnits == 0, "finite material exhausts research without phantom production");
+var isolatedKnowledge = research.Snapshot();
+isolatedKnowledge.Research!.Knowledge[0] = isolatedKnowledge.Research.Knowledge[0] with { ResearchSeconds = -1 };
+Check(research.Snapshot().Research!.Knowledge[0].ResearchSeconds > 0, "knowledge arrays isolated");
+Reject<InvalidDataException>(() => SimulationCore.Restore(isolatedKnowledge), "invalid research record rejected");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
