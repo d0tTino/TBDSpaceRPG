@@ -213,6 +213,15 @@ public sealed partial class SimulationCore
             var proof = Fact(id, Invariant($"{frontier.Stage}; {e.Settlers} settlers from {e.SponsorPort}; {remaining.Food / 1000.0:F1} kg food, {remaining.Water / 1000.0:F1} kg water; arrival day {e.ArrivalSecond / 86400.0:F2}."));
             Add(id, 80, "A new frontier expedition", "The expedition has been funded and provisioned. The destination will become a market and political settlement only at physical arrival.", new[] { proof });
         }
+        foreach (var port in s.Campaign?.Settlements ?? Array.Empty<Settlement>())
+        {
+            if (port.Demographics is not { } d || (port.Industry!.Population > 0 && SkilledPopulation(port) > 0 &&
+                WorkingPopulation(port) >= d.ReferenceWorkers / 2 && d.ShortageDays == 0)) continue;
+            string id = "population:" + port.Id;
+            var proof = Fact(id, $"{port.Name}: {port.Industry!.Population}/{d.HousingCapacity} residents; {WorkingPopulation(port)} working adults; {SkilledPopulation(port)} skilled; {d.Deaths} deaths; {d.ShortageDays} essential shortage days this review period.");
+            Add(id, port.Industry.Population == 0 ? 95 : 81, port.Industry.Population == 0 ? "An abandoned settlement" : "Demographic pressure",
+                "Population and skills constrain actual output and research. A depopulated port retains its historical registry and stocks, but no longer generates new commercial demands.", new[] { proof });
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -299,6 +308,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("population:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("colony:", StringComparison.Ordinal))
                 return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("enterprise:", StringComparison.Ordinal))
