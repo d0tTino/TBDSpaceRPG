@@ -324,6 +324,9 @@ public partial class CampaignConsole : Control
             settlements.Text += "\n\nINDEPENDENT FREIGHT\n" + (c.Freight.Length == 0 ? "No vessels constructed yet." :
                 string.Join("\n", c.Freight.Select(v => $"{v.Id} | Owner {v.OwnerPort} | {v.Stage} | Port {v.PortId} | Completed trips {v.CompletedTrips}" +
                     (v.Trip is { } trip ? $" | {v.CargoGrams / 1000.0:F1} kg {trip.Cargo} to {trip.Destination} | Fuel {v.FuelGrams / 1000.0:F1} kg | Departure day {trip.DepartureSecond / 86400.0:F2} | Arrival day {trip.ArrivalSecond / 86400.0:F2}" : ""))));
+        if (c.Enterprises != null)
+            settlements.Text += "\n\nCOMMERCIAL ENTERPRISES\n" + string.Join("\n", c.Enterprises.Select(f =>
+                $"{f.HomePort} freight company | Cash {f.Credits} CR | Capital {f.CapitalCredits} | Revenue {f.Revenue} | Procurement {f.Procurement} | Construction {f.Construction} | Berth fees {f.BerthFees} | Salvage {f.LiquidationProceeds} | Escrow {(c.Freight ?? Array.Empty<FreightVessel>()).Where(v => v.OwnerPort == f.HomePort && v.Trip != null).Sum(v => (decimal)v.Trip!.PaidCredits)}"));
         offers = Core.DeliveryOffers();
         offerChoice.Clear();
         foreach (var o in offers)
@@ -606,7 +609,8 @@ public partial class CampaignConsole : Control
             Core.AdvanceTo(trip.ArrivalSecond);
             Refresh();
             if (Core.Snapshot().Campaign!.Freight!.Single(v => v.Id == vessel.Id).CompletedTrips != 1 ||
-                !settlements.Text.Contains("INDEPENDENT FREIGHT") ||
+                !settlements.Text.Contains("INDEPENDENT FREIGHT") || !settlements.Text.Contains("COMMERCIAL ENTERPRISES") ||
+                Core.Snapshot().Campaign!.Enterprises!.Single(f => f.HomePort == vessel.OwnerPort).Revenue != trip.PaidCredits ||
                 !narrativeArcs.Single(a => a.Id == "fleet:" + vessel.Id).Milestones.Any(m => m.Text.Contains("FreightDelivered")))
                 throw new InvalidOperationException("Independent freight continuity or presentation failed.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
