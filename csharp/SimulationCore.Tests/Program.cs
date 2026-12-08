@@ -196,4 +196,61 @@ tired.AssignMaintenance("pilot", "engineer");
 tired.SetRations(RationPolicy.Reduced);
 tired.AdvanceTo(100 * Day);
 Check(tired.Snapshot().Maintenance!.Relationships.Single().Trust < 0, "low morale and weak lead erode trust");
+// Autonomous decisions, captain orders and personal priorities.
+SimulationCore AutonomousCrew() => SimulationCore.Create(new[] {
+    new CrewMember("engineer", "Morgan", "Engineer", -Day, EngineeringSkill: 90),
+    new CrewMember("learner", "Sana", "Scientist", -Day, EngineeringSkill: 10, Priority: CrewPriority.Learning),
+    new CrewMember("social-a", "Ada", "Captain", -Day, EngineeringSkill: 0, Priority: CrewPriority.Social),
+    new CrewMember("social-b", "Rhea", "Medic", -Day, EngineeringSkill: 0, Priority: CrewPriority.Social),
+    new CrewMember("rest", "Eli", "Communications", -Day, EngineeringSkill: 0, Priority: CrewPriority.Rest)
+}, new ConsumptionRates(1000, 2000), 3000000, 3000000, 10000);
+var autonomous = AutonomousCrew();
+autonomous.ScheduleVoyage("Mars", 0, 200 * Day, 3000, 2000);
+autonomous.DelegateMaintenance();
+autonomous.AdvanceTo(Day);
+var dayOne = autonomous.Snapshot();
+Check(dayOne.Maintenance!.Mode == CrewManagementMode.Autonomous, "autonomy active");
+Check(dayOne.Maintenance.LeadId == "engineer", "skilled volunteer leads");
+Check(dayOne.Crew.Single(x => x.Id == "engineer").Fatigue == 25, "maintenance fatigue");
+Check(dayOne.Crew.Single(x => x.Id == "learner").LastActivity == CrewActivity.Study, "learner studies");
+Check(dayOne.Crew.Single(x => x.Id == "rest").LastActivity == CrewActivity.Rest, "rest preference");
+Check(dayOne.Maintenance.Relationships.Single().SocialDays == 1, "social pair spends time together");
+autonomous.AdvanceTo(10 * Day);
+var tenth = autonomous.Snapshot();
+Check(tenth.Crew.Single(x => x.Id == "engineer").MaintenanceShifts < 10, "autonomous engineer rests");
+Check(tenth.Maintenance.Relationships.Any(p => p.FirstId == "social-a" && p.SecondId == "social-b" && p.Affinity == 10), "friendship affinity");
+Check(tenth.History.Count(e => e.Kind == HistoryKind.CrewBondFormed) == 1, "friendship event");
+var restoredAutonomy = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(autonomous))!);
+autonomous.AdvanceTo(30 * Day);
+for (long t = 10 * Day + 43213; t < 30 * Day; t += 43213) restoredAutonomy.AdvanceTo(t);
+restoredAutonomy.AdvanceTo(30 * Day);
+Check(Canonical(autonomous) == Canonical(restoredAutonomy), "autonomy deterministic after reload and time partition");
+autonomous.OrderMaintenance("rest", "social-a");
+autonomous.AdvanceTo(31 * Day);
+var ordered = autonomous.Snapshot();
+Check(ordered.Maintenance!.Mode == CrewManagementMode.CaptainOrders && ordered.Maintenance.LeadId == "rest", "captain overrides volunteering");
+Check(ordered.Crew.Single(x => x.Id == "rest").LastActivity == CrewActivity.Maintenance, "ordered reluctant crew works");
+autonomous.DelegateMaintenance();
+autonomous.AdvanceTo(32 * Day);
+Check(autonomous.Snapshot().Maintenance!.Mode == CrewManagementMode.Autonomous, "return to autonomy");
+Check(autonomous.Snapshot().Maintenance!.LeadId != "rest", "orders no longer bind");
+var conflict = AutonomousCrew();
+conflict.ScheduleVoyage("Mars", 0, 100 * Day, 0, 0);
+conflict.OrderMaintenance("social-a", "social-b");
+conflict.AdvanceTo(10 * Day);
+var disputes = conflict.Snapshot();
+Check(disputes.Maintenance!.Relationships.Single().Trust == -10, "failed cooperation creates friction");
+Check(disputes.History.Count(e => e.Kind == HistoryKind.CrewConflict) == 1, "conflict threshold event");
+Check(disputes.Crew.Single(x => x.Id == "social-a").Fatigue == 100, "ordered work can exhaust crew");
+conflict.AdvanceTo(20 * Day);
+Check(conflict.Snapshot().History.Count(e => e.Kind == HistoryKind.CrewConflict) == 1, "conflict not repeated daily");
+var learning = AutonomousCrew();
+learning.ScheduleVoyage("Mars", 0, 100 * Day, 0, 0);
+learning.OrderMaintenance(null);
+learning.AdvanceTo(20 * Day);
+Check(learning.Snapshot().Crew.Single(x => x.Id == "learner").EngineeringSkill > 10, "study increases engineering competency");
+var invalidAutonomy = autonomous.Snapshot();
+invalidAutonomy.Crew[0] = invalidAutonomy.Crew[0] with { Fatigue = 101 };
+Reject<InvalidDataException>(() => SimulationCore.Restore(invalidAutonomy), "invalid fatigue rejected");
+Reject<ArgumentException>(() => autonomous.OrderMaintenance("missing"), "invalid captain order");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
