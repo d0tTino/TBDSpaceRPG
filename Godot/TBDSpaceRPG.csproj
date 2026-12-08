@@ -6,6 +6,7 @@
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../csharp/SimulationCore/SimulationCore.csproj" />
     <Compile Include="../src/GameState/GameState.cs" />
     <Compile Include="../src/ShipCustomization/SpaceshipMovement.cs" />
     <Compile Include="../src/OrbitalMechanics/OrbitPlanner.cs" />
