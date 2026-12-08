@@ -550,3 +550,48 @@ are provisional gameplay choices. No additional automatic penalty is applied
 to an unfulfilled commitment beyond the individual experience model.
 The shared clock still pauses at supply shortages; relief that leaves too
 few production operators can create a genuine resource constraint.
+
+## Ship constitution and inherited institutions
+
+New campaigns found an amendable constitution after individual and collective
+agency. Older saves without the optional Constitution record remain compatible.
+An active association with at least two supporters can sponsor one of two
+amendments. Each proposal opens a seven-day referendum. At its closing daily
+boundary every living adult or retired resident votes once, using a deterministic
+experience rule: at least three overworked days supports compulsory-rest
+protection; at least seven reduced-ration days supports the ration safeguard.
+A strict majority of the eligible electorate ratifies the amendment. There is
+no captain veto. Rejected proposals may be sponsored again after 30 days if
+organized pressure persists. A referendum remains valid even if the sponsoring
+association subsequently dissolves.
+
+- Compulsory rest: captain-ordered maintenance cannot be assigned to residents
+  at fatigue 75 or higher. Previously issued orders are also released when the
+  limit is reached. Autonomous volunteering retains its existing fatigue and
+  emergency rules; this amendment is specifically a limit on compulsory
+  maintenance, not a guarantee of exclusion from aggregate production labor.
+- Ration safeguard: reduced rations may be adopted only when the current-rate
+  food runway calculated at normal rations is below 30 days. This permits a
+  genuine food emergency exception. Daily review restores normal rations if
+  that exception no longer applies. It does not wait for a vote to respond to
+  an immediate shortage; water scarcity alone is not an excuse for food cuts.
+  Runway remains a projection, not a guarantee of future survival.
+
+Ratified amendments persist independently of their founding associations and
+voters. Later-born residents inherit the institution; original voter records
+are not rewritten. Ballots contain exact sponsor and voter identities, the
+experience observed at the vote, recorded result and dates. Save validation
+requires the historical adult electorate, no duplicate voters, correct result
+and a recorded ratification for every active right. Snapshot copies isolate
+ballot arrays. The Director presents upcoming referenda and the campaign shows
+current law, vote counts and the emergency ration runway. The historical archive
+links amendment episodes to their sponsoring association and participating
+residents.
+
+This is direct adult voting, not elected representative offices, negotiated
+coalitions, or an unrestricted law-making language. Political preference is
+a provisional deterministic model of personal experience, not a complete
+ideology or cultural transmission model. Institutional inheritance is explicit;
+children do not inherit political opinions. Amendments are permanent in this
+slice; repeal and replacement procedures, elections, constitutional offices,
+and judicial disputes remain future work.
