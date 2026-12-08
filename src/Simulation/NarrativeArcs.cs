@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory, EnterpriseHistory }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory, EnterpriseHistory, ColonyHistory }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -44,6 +44,9 @@ public sealed partial class SimulationCore
             HistoryKind.MentorAssigned => crewOnly && Crew(x.CrewId) && Crew(x.OtherCrewId) && x.CrewId != x.OtherCrewId,
             HistoryKind.EngineeringSuccession => crewOnly && (x.CrewId == null || Crew(x.CrewId)) &&
                 (x.OtherCrewId == null || Crew(x.OtherCrewId)) && x.CrewId != x.OtherCrewId,
+            HistoryKind.ColonyFounded => portOnly && x.ContractId == null && x.BallotId == null && Port(x.PortId) &&
+                s.Campaign?.Frontier is { Stage: ColonyStage.Founded, Expedition: not null } frontier &&
+                frontier.Site.Id == x.PortId && frontier.Expedition.ArrivalSecond == e.Second,
             HistoryKind.EnterpriseFounded => portOnly && x.ContractId == null && x.BallotId == null && Port(x.PortId) &&
                 s.Campaign?.Enterprises?.Any(f => f.HomePort == x.PortId && f.FoundedSecond == e.Second) == true,
             HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
@@ -269,6 +272,19 @@ public sealed partial class SimulationCore
                 NarrativeArcStatus.Developing, "Freight enterprise: " + firm.HomePort,
                 FormattableString.Invariant($"Cash {firm.Credits} credits; founding capital {firm.CapitalCredits}; earned revenue {firm.Revenue}; procurement {firm.Procurement}; construction {firm.Construction}; berth fees {firm.BerthFees}; salvage {firm.LiquidationProceeds}; active hulls {ships.Count(v => v.Stage != FreightStage.Retired)}."),
                 events.Select(EventMilestone).ToArray(), ships.Select(v => "fleet:" + v.Id).ToArray()));
+        }
+        if (s.Campaign?.Frontier is { Expedition: not null } frontier)
+        {
+            var e = frontier.Expedition;
+            // Only one frontier expedition is supported; its exact timestamps
+            // identify the three lifecycle events without parsing display text.
+            var events = s.History.Where(h => (h.Kind == HistoryKind.ColonyCommissioned && h.Second == e.BookedSecond) ||
+                (h.Kind == HistoryKind.ColonyDeparted && h.Second == e.DepartureSecond) ||
+                (h.Kind == HistoryKind.ColonyFounded && h.Second == e.ArrivalSecond)).ToArray();
+            arcs.Add(new NarrativeArc("colony:" + frontier.Site.Id, NarrativeArcKind.ColonyHistory,
+                frontier.Stage == ColonyStage.Founded ? NarrativeArcStatus.Completed : NarrativeArcStatus.Developing,
+                frontier.Site.Name, $"{e.Settlers} settlers from {e.SponsorPort}; {frontier.Stage}; capital {e.Credits} credits.",
+                events.Select(EventMilestone).ToArray(), Array.Empty<string>()));
         }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
