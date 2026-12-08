@@ -354,7 +354,8 @@ public partial class CampaignConsole : Control
         RefreshDirector();
         RefreshArcs();
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
-            string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}"));
+            string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}" +
+                (p.Agency is { } a ? $" | Ambition {a.Ambition} | Trust {a.CaptainTrust:+0;-0;0} | Projects {a.CompletedProjects} ({a.ProjectProgress}/30 days) | Concern {a.Concern} | Protected rest {a.ProtectedRestDays} shifts" : "")));
         parents = s.Crew.Where(p => p.LifeStage == LifeStage.Adult).Select(p => p.Id).ToArray();
         parent.Clear();
         foreach (string id in parents) parent.AddItem(s.Crew.Single(p => p.Id == id).Name);
