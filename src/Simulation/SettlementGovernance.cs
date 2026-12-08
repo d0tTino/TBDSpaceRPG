@@ -84,10 +84,10 @@ public sealed partial class SimulationCore
             int confidence = Math.Clamp(g.Confidence + delta, 0, 100);
             bool emergency = g.ConfidenceEmergency ? confidence < 60 : confidence <= 35;
             if (policy != g.Policy)
-                Record(HistoryKind.SettlementPolicyChanged, $"{p.Id}: {g.Policy} -> {policy}");
+                Record(HistoryKind.SettlementPolicyChanged, $"{p.Id}: {g.Policy} -> {policy}", new HistorySubjects(PortId: p.Id));
             if (emergency != g.ConfidenceEmergency)
                 Record(emergency ? HistoryKind.ConfidenceCrisis : HistoryKind.ConfidenceRecovered,
-                    $"{p.Id}: confidence {confidence}");
+                    $"{p.Id}: confidence {confidence}", new HistorySubjects(PortId: p.Id));
             ports[index] = p with { Governance = g with { Policy = policy, Confidence = confidence,
                 ConfidenceEmergency = emergency, ObservedDays = 0, PressureDays = 0 } };
         }
