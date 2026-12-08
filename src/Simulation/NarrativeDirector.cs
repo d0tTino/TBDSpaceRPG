@@ -222,6 +222,15 @@ public sealed partial class SimulationCore
             Add(id, port.Industry.Population == 0 ? 95 : 81, port.Industry.Population == 0 ? "An abandoned settlement" : "Demographic pressure",
                 "Population and skills constrain actual output and research. A depopulated port retains its historical registry and stocks, but no longer generates new commercial demands.", new[] { proof });
         }
+        foreach (var port in s.Campaign?.Settlements ?? Array.Empty<Settlement>())
+        {
+            if (ActiveWork(port) is not { } project) continue;
+            string id = "works:" + port.Id;
+            var spec = PublicWorkSpecification(project.Kind);
+            var proof = Fact(id, $"{port.Name}: {project.Kind}; {project.DaysWorked}/{spec.Days} staffed days; {ConstructionWorkers(port)} construction workers; {spec.MaterialGrams / 1000} kg material and {spec.PartsGrams / 1000} kg parts committed.");
+            Add(id, WorkStaffed(port) ? 54 : 79, WorkStaffed(port) ? "A settlement invests in its future" : "Infrastructure project stalled",
+                "The project reserves actual construction stock and labor. Its benefit becomes available only at completion; missing qualified workers can delay it.", new[] { proof });
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -308,6 +317,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("works:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("population:", StringComparison.Ordinal))
                 return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("colony:", StringComparison.Ordinal))
