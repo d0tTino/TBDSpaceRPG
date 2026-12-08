@@ -1532,4 +1532,84 @@ var forgedDemo = demoMarket.Snapshot();
 forgedDemo.Campaign!.Settlements[0].Demographics!.Cohorts[0] = new PopulationCohort(10, 999);
 Reject<InvalidDataException>(() => SimulationCore.Restore(forgedDemo), "corrupt population counts rejected");
 Check(demoMarket.Snapshot().Campaign!.Settlements[0].Demographics!.Cohorts[0].Count != 999, "demographic snapshot isolated");
+// Public works commit finite material, reserve labor and install capacity only on completion.
+SimulationCore WorksMarket(long food, long water, int residents = 10, int housing = 20, bool funds = true)
+{
+    var s = ResearchPorts().Snapshot();
+    var port = s.Campaign!.Settlements[0];
+    s.Campaign.Settlements[0] = port with {
+        Stock = port.Stock with { Food = 2000000, Water = 10000000,
+            Material = funds ? 5000000 : 0, Parts = 500000 },
+        Industry = port.Industry! with { Population = residents,
+            ProductionPerDay = port.Industry.ProductionPerDay with { Food = food, Water = water } } };
+    var result = SimulationCore.Restore(s);
+    result.EnableSettlementDemographics("earth", housing, new[] { new PopulationCohort(25, residents, 1) });
+    result.EnableSettlementWorks("earth");
+    return result;
+}
+var publicWorks = WorksMarket(9000, 20000);
+publicWorks.AdvanceTo(29 * Day);
+var beforeWorks = publicWorks.Snapshot();
+
+publicWorks.AdvanceTo(30 * Day);
+var startWorks = publicWorks.Snapshot();
+var buildingPort = startWorks.Campaign!.Settlements[0];
+var agriculture = buildingPort.Works!.Projects.Single();
+Check(agriculture.Kind == PublicWorkKind.Agriculture && agriculture.DaysWorked == 0 && agriculture.CompletedSecond == null, "food deficit triggers autonomous agriculture");
+Check(beforeWorks.Campaign!.Settlements[0].Stock.Material - buildingPort.Stock.Material == 102000 &&
+    beforeWorks.Campaign.Settlements[0].Stock.Parts + 1000 - buildingPort.Stock.Parts == 20000, "real research and construction stock debited at start");
+Check(buildingPort.Industry!.ProductionPerDay.Food == 9000 && SimulationCore.ConstructionWorkers(buildingPort) == 1, "no instant capacity and real labor reserved");
+Check(AllMoney(startWorks) == AllMoney(beforeWorks), "public in-kind investment preserves credit supply");
+Check(publicWorks.GetDirectorBrief().Encounters.Any(e => e.Id == "works:earth" && e.RelatedArcIds!.Contains(e.Id)), "project has evidence-grounded Director link");
+publicWorks.AdvanceTo(31 * Day);
+var buildingNext = publicWorks.Snapshot().Campaign!.Settlements[0];
+Check(buildingNext.Stock.Food == buildingPort.Stock.Food - 1900 && buildingNext.Works!.Projects[0].DaysWorked == 1, "construction labor reduces existing production");
+Check(buildingNext.Research!.Knowledge[0].InstalledSecond == null, "construction supervisor unavailable for deployment");
+var worksClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(publicWorks))!);
+publicWorks.AdvanceTo(60 * Day);
+for (long t = 31 * Day + 123457; t < 60 * Day; t += 123457) worksClone.AdvanceTo(t);
+worksClone.AdvanceTo(60 * Day);
+Check(Canonical(publicWorks) == Canonical(worksClone), "construction progress partition and save invariant");
+var completedWork = publicWorks.Snapshot().Campaign!.Settlements[0];
+Check(completedWork.Works!.Projects.Single().CompletedSecond == 60 * Day &&
+    completedWork.Industry!.ProductionPerDay.Food == 19000, "completed farm increases installed output");
+publicWorks.AdvanceTo(61 * Day);
+Check(publicWorks.Snapshot().Campaign!.Settlements[0].Stock.Food == completedWork.Stock.Food + 9000, "completed agricultural project resolves actual deficit");
+Check(publicWorks.GetNarrativeArcs().Single(a => a.Id == "works:earth").Milestones.Any(m => m.Text.Contains("PublicWorkCompleted")), "completed construction preserved in archive");
+var waterWorks = WorksMarket(10000, 19000);
+waterWorks.AdvanceTo(60 * Day);
+Check(waterWorks.Snapshot().Campaign!.Settlements[0].Industry!.ProductionPerDay.Water == 39000 &&
+    waterWorks.Snapshot().Campaign!.Settlements[0].Works!.Projects.Single().Kind == PublicWorkKind.WaterPlant, "water deficit triggers actual plant expansion");
+var housingWorks = WorksMarket(10000, 20000, housing: 10);
+housingWorks.AdvanceTo(89 * Day);
+Check(housingWorks.Snapshot().Campaign!.Settlements[0].Demographics!.HousingCapacity == 10, "housing not available before construction completes");
+housingWorks.AdvanceTo(90 * Day);
+Check(housingWorks.Snapshot().Campaign!.Settlements[0].Demographics!.HousingCapacity == 18, "housing pressure expands actual capacity");
+var academyWorks = WorksMarket(20000, 40000, residents: 20, housing: 30);
+academyWorks.AdvanceTo(90 * Day);
+var academy = academyWorks.Snapshot().Campaign!.Settlements[0];
+Check(academy.Works!.Projects.Single().Kind == PublicWorkKind.Academy && SimulationCore.AnnualTrainingCapacity(academy) == 4 &&
+    SimulationCore.SkilledPopulation(academy) == 1, "academy expands training seats, not instant expertise");
+academyWorks.AdvanceTo(Year);
+Check(SimulationCore.SkilledPopulation(academyWorks.Snapshot().Campaign!.Settlements[0]) == 5, "academy trains four real workers at annual review");
+var unfundedWorks = WorksMarket(9000, 20000, funds: false);
+unfundedWorks.AdvanceTo(60 * Day);
+Check(unfundedWorks.Snapshot().Campaign!.Settlements[0].Works!.Projects.Length == 0, "insufficient construction materials prevents project");
+var pausedWorks = SimulationCore.Restore(startWorks);
+var idleWorksState = pausedWorks.Snapshot();
+var idleWorksPort = idleWorksState.Campaign!.Settlements[0];
+idleWorksState.Campaign.Settlements[0] = idleWorksPort with { Demographics = idleWorksPort.Demographics! with {
+    Cohorts = new[] { new PopulationCohort(65, 10, 1) } } };
+pausedWorks = SimulationCore.Restore(idleWorksState);
+pausedWorks.AdvanceTo(40 * Day);
+Check(pausedWorks.Snapshot().Campaign!.Settlements[0].Works!.Projects[0].DaysWorked == 0 &&
+    SimulationCore.ConstructionWorkers(pausedWorks.Snapshot().Campaign!.Settlements[0]) == 0, "unavailable workers stall project without extra stock debit");
+Check(pausedWorks.GetDirectorBrief().Encounters.Any(e => e.Id == "works:earth" && e.Title.Contains("stalled")), "stalled construction generates actual encounter");
+var badWorks = publicWorks.Snapshot();
+badWorks.Campaign!.Settlements[0] = badWorks.Campaign.Settlements[0] with {
+    Industry = badWorks.Campaign.Settlements[0].Industry! with { ProductionPerDay = badWorks.Campaign.Settlements[0].Industry!.ProductionPerDay with { Food = 20000 } } };
+Reject<InvalidDataException>(() => SimulationCore.Restore(badWorks), "unfunded installed capacity rejected");
+var forgedWork = publicWorks.Snapshot();
+forgedWork.Campaign!.Settlements[0].Works!.Projects[0] = agriculture;
+Check(publicWorks.Snapshot().Campaign!.Settlements[0].Works!.Projects[0].CompletedSecond != null, "project snapshot arrays isolated");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
