@@ -12,6 +12,8 @@ public partial class CampaignConsole : Control
     private Label overview = null!, market = null!, route = null!, history = null!, error = null!, crew = null!;
     private OptionButton destination = null!, commodity = null!, parent = null!;
     private SpinBox quantity = null!;
+    private VBoxContainer directorPanel = null!;
+    private const int VisibleDirectorEncounters = 12;
     private OptionButton offerChoice = null!, contractChoice = null!;
     private Label settlements = null!, deliveries = null!;
     private DeliveryOffer[] offers = Array.Empty<DeliveryOffer>();
@@ -33,6 +35,9 @@ public partial class CampaignConsole : Control
         content.AddChild(title);
         overview = Output(content);
         error = Output(content);
+        content.AddChild(new Label { Text = "NARRATIVE DIRECTOR / CURRENT SITUATION" });
+        directorPanel = new VBoxContainer();
+        content.AddChild(directorPanel);
         content.AddChild(new Label { Text = "NAVIGATION" });
         destination = new OptionButton();
         content.AddChild(destination);
@@ -168,6 +173,36 @@ public partial class CampaignConsole : Control
         Core.DeliverContract(activeContracts[selected].Id);
     }
 
+    private void RefreshDirector()
+    {
+        foreach (Node child in directorPanel.GetChildren())
+        {
+            directorPanel.RemoveChild(child);
+            child.QueueFree();
+        }
+        var brief = Core.GetDirectorBrief();
+        var facts = brief.Facts.ToDictionary(f => f.Id, StringComparer.Ordinal);
+        if (brief.Encounters.Length == 0)
+        {
+            Output(directorPanel).Text = "No significant current encounters.";
+            return;
+        }
+        foreach (var encounter in brief.Encounters.Take(VisibleDirectorEncounters))
+        {
+            var title = Output(directorPanel);
+            title.Text = encounter.Title;
+            title.AddThemeFontSizeOverride("font_size", 18);
+            Output(directorPanel).Text = encounter.Summary + "\nEvidence: " +
+                string.Join("\n", encounter.EvidenceIds.Select(id => facts[id].Text));
+            foreach (var choice in encounter.Choices)
+                Button(directorPanel, choice.Label, () =>
+                    Core.ExecuteDirectorChoice(brief.Revision, encounter.Id, choice.Id));
+            directorPanel.AddChild(new HSeparator());
+        }
+        if (brief.Encounters.Length > VisibleDirectorEncounters)
+            Output(directorPanel).Text = $"Showing {VisibleDirectorEncounters} of {brief.Encounters.Length} prioritized encounters. All records remain in the simulation and chronicle.";
+    }
+
     private void RefreshSettlements(WorldState s)
     {
         var c = s.Campaign!;
@@ -240,6 +275,7 @@ public partial class CampaignConsole : Control
         market.Text = c.Docked ? $"Treasury: {port.Credits} credits\n" + string.Join("\n", Enum.GetValues<Cargo>().Select(k =>
             $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available | Buy {Core.QuoteMarket(k, true)} / Sell {Core.QuoteMarket(k, false)} CR/kg")) : "Market unavailable until docking.";
         RefreshSettlements(s);
+        RefreshDirector();
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
             string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}"));
         parents = s.Crew.Where(p => p.LifeStage == LifeStage.Adult).Select(p => p.Id).ToArray();
@@ -251,7 +287,7 @@ public partial class CampaignConsole : Control
                 or HistoryKind.EngineeringSuccession or HistoryKind.SuppliesExhausted or HistoryKind.SettlementShortage
                 or HistoryKind.SettlementRecovery or HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired
                 or HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered
-                or HistoryKind.DiplomaticRelationsChanged or HistoryKind.ShipReputationChanged).TakeLast(24).Select(h =>
+                or HistoryKind.DiplomaticRelationsChanged or HistoryKind.ShipReputationChanged or HistoryKind.DirectorDecision).TakeLast(24).Select(h =>
                     $"Day {h.Second / 86400.0:F1} | {h.Kind}: {h.Detail}"));
     }
 
@@ -264,7 +300,9 @@ public partial class CampaignConsole : Control
             Core.BuildInfrastructure(Infrastructure.SolarArray);
             Core.RegisterBirth("child", "Rowan", "b");
             Core.TradeCargo(Cargo.Propellant, 8000);
-            string contractId = Core.AcceptDelivery("mars", Cargo.Water);
+            var briefing = Core.GetDirectorBrief();
+            Core.ExecuteDirectorChoice(briefing.Revision, "offer:mars:Water", "accept");
+            string contractId = Core.Snapshot().Campaign!.Contracts!.Single().Id;
             navigation.Depart("mars");
             var outward = Core.Snapshot().Voyage!;
             Core.AdvanceTo(outward.DepartureSecond + (outward.ArrivalSecond - outward.DepartureSecond) / 2);
@@ -272,7 +310,8 @@ public partial class CampaignConsole : Control
             navigation = new CampaignNavigation(SimulationCore.Load(path));
             Core.AdvanceTo(outward.ArrivalSecond);
             Core.DockAtArrival();
-            Core.DeliverContract(contractId);
+            var arrivalBrief = Core.GetDirectorBrief();
+            Core.ExecuteDirectorChoice(arrivalBrief.Revision, "contract:" + contractId, "deliver");
             Core.TradeCargo(Cargo.Propellant, 10000);
             long materialBefore = Core.Snapshot().Campaign!.Settlements.Single(s => s.Id == "mars").Stock.Material;
             Core.TradeCargo(Cargo.Material, 100);
@@ -289,7 +328,8 @@ public partial class CampaignConsole : Control
                 end.Campaign.Contracts!.Single(x => x.Id == contractId).Status != ContractStatus.Delivered ||
                 end.Campaign.Settlements.Any(s => s.Industry!.DaysOperated <= 0) ||
                 end.Campaign.Settlements.Single(s => s.Id == "mars").Governance!.ShipReputation != 10 ||
-                end.Campaign.Relations is not { Length: 1 })
+                end.Campaign.Relations is not { Length: 1 } ||
+                end.History.Count(h => h.Kind == HistoryKind.DirectorDecision) != 2)
                 throw new InvalidOperationException("Campaign continuity failed.");
             Refresh();
             GD.Print("CAMPAIGN_SMOKE_PASSED");
