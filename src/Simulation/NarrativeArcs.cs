@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -33,6 +33,8 @@ public sealed partial class SimulationCore
         bool portOnly = x.CrewId == null && x.OtherCrewId == null && x.AssociationId == null;
         if (x.TechnologyId != null && e.Kind is not (HistoryKind.ResearchAssigned or HistoryKind.ResearchPaused or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled or HistoryKind.SettlementTechnologyDiscovered or HistoryKind.SettlementTechnologyInstalled or HistoryKind.TechnologyLicensed))
             throw new InvalidDataException("Unexpected technology history subject.");
+        if (x.FreightId != null && e.Kind is not (HistoryKind.FreighterBuilt or HistoryKind.FreightBooked or HistoryKind.FreightDeparted or HistoryKind.FreightArrived or HistoryKind.FreightDelivered))
+            throw new InvalidDataException("Unexpected freight history subject.");
         bool valid = e.Kind switch
         {
             HistoryKind.CrewBorn or HistoryKind.CrewMatured or HistoryKind.CrewRetired or HistoryKind.CrewDied or
@@ -69,6 +71,11 @@ public sealed partial class SimulationCore
                     ? s.Campaign!.Licenses?.Any(l => l.PortId == x.PortId && l.Technology == x.TechnologyId && l.Second == e.Second) == true
                     : s.Campaign!.Settlements.Single(p => p.Id == x.PortId).Research?.Knowledge.Any(k => k.Technology == x.TechnologyId &&
                         (e.Kind == HistoryKind.SettlementTechnologyDiscovered ? k.KnownSecond == e.Second && !k.Licensed : k.InstalledSecond == e.Second)) == true),
+            HistoryKind.FreighterBuilt or HistoryKind.FreightBooked or HistoryKind.FreightDeparted or HistoryKind.FreightArrived or HistoryKind.FreightDelivered =>
+                x.CrewId == null && x.OtherCrewId == null && x.PortId == null && x.ContractId == null && x.AssociationId == null &&
+                x.BallotId == null && x.TechnologyId == null && x.FreightId != null &&
+                s.Campaign?.Freight?.Any(v => v.Id == x.FreightId && e.Second >= v.BuiltSecond &&
+                    (e.Kind != HistoryKind.FreighterBuilt || e.Second == v.BuiltSecond)) == true,
             _ => false
         };
         if (!valid) throw new InvalidDataException("Invalid structured history subjects.");
@@ -245,6 +252,10 @@ public sealed partial class SimulationCore
                     (s.Campaign!.Licenses ?? Array.Empty<TechnologyLicense>()).Any(l => l.PortId == port.Id && l.Technology == entry.Technology)
                         ? new[] { "technology:" + entry.Technology } : Array.Empty<string>()));
             }
+        foreach (var vessel in s.Campaign?.Freight ?? Array.Empty<FreightVessel>())
+            arcs.Add(new NarrativeArc("fleet:" + vessel.Id, NarrativeArcKind.FreightHistory, NarrativeArcStatus.Developing,
+                vessel.Id, $"Owner {vessel.OwnerPort}; location {vessel.PortId}; {vessel.Stage}; completed trips {vessel.CompletedTrips}.",
+                tagged.Where(e => e.Subjects!.FreightId == vessel.Id).Select(EventMilestone).ToArray(), Array.Empty<string>()));
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
 
