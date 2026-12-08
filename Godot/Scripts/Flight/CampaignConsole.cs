@@ -219,8 +219,11 @@ public partial class CampaignConsole : Control
             Output(directorPanel).Text = encounter.Summary + "\nEvidence: " +
                 string.Join("\n", encounter.EvidenceIds.Select(id => facts[id].Text));
             foreach (var choice in encounter.Choices)
+            {
+                if (choice.Preview != null) Output(directorPanel).Text = "Projected immediate effect: " + choice.Preview;
                 Button(directorPanel, choice.Label, () =>
                     Core.ExecuteDirectorChoice(brief.Revision, encounter.Id, choice.Id));
+            }
             directorPanel.AddChild(new HSeparator());
         }
         if (brief.Encounters.Length > VisibleDirectorEncounters)
