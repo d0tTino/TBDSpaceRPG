@@ -836,4 +836,34 @@ economyLeave.AdvanceTo(5 * Day);
 var economyPetition = economyLeave.Snapshot().Associations!.Single();
 economyLeave.RespondToAssociation(economyPetition.Id, true);
 Check(economyLeave.EconomyForecast().AdultOperators == 2, "protected leave cannot become production labor");
+// A younger resident can join an existing organization after reaching adulthood.
+var growingGroup = SimulationCore.Create(new[] {
+    new CrewMember("a", "A", "Engineer", -30 * Year),
+    new CrewMember("b", "B", "Medic", -25 * Year),
+    new CrewMember("c", "C", "Student", -18 * Year + 5 * Day)
+}, new ConsumptionRates(1000, 2000), 100000000, 100000000, 0);
+growingGroup.EnableLifeCycles();
+growingGroup.OrderMaintenance(null);
+growingGroup.EnableCrewAgency();
+growingGroup.EnableCollectiveAgency();
+growingGroup.SetRations(RationPolicy.Reduced);
+growingGroup.AdvanceTo(7 * Day);
+var originalAssociation = growingGroup.Snapshot().Associations!.Single();
+Check(originalAssociation.Founders.SequenceEqual(new[] { "a", "b" }), "young resident does not share founding grievance prematurely");
+growingGroup.RespondToAssociation(originalAssociation.Id, true);
+growingGroup.SetRations(RationPolicy.Reduced);
+growingGroup.AdvanceTo(12 * Day);
+var expandedAssociation = growingGroup.Snapshot().Associations!.Single();
+Check(expandedAssociation.Supporters.SequenceEqual(new[] { "a", "b", "c" }) &&
+    expandedAssociation.Participants.Length == 3, "newly eligible resident joins existing association");
+Check(expandedAssociation.Signatories!.SequenceEqual(new[] { "a", "b" }), "accepted commitment keeps original signatories");
+Check(growingGroup.Snapshot().History.Any(h => h.Kind == HistoryKind.AssociationSupportChanged &&
+    h.Subjects!.AssociationId == originalAssociation.Id), "membership evolution enters chronicle");
+var forgedMembership = growingGroup.Snapshot();
+forgedMembership.Associations![0] = forgedMembership.Associations[0] with { Supporters = new[] { "a", "b" } };
+Reject<InvalidDataException>(() => SimulationCore.Restore(forgedMembership), "active support cannot omit actual supporters");
+growingGroup.SetRations(RationPolicy.Normal);
+growingGroup.AdvanceTo(19 * Day);
+Check(growingGroup.Snapshot().Associations!.Single().Petition == PetitionStatus.Fulfilled &&
+    growingGroup.Snapshot().Associations!.Single().Participants.Length == 3, "group retains next generation membership after resolution");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
