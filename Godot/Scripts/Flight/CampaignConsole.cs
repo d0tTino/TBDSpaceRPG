@@ -327,6 +327,12 @@ public partial class CampaignConsole : Control
         if (c.Enterprises != null)
             settlements.Text += "\n\nCOMMERCIAL ENTERPRISES\n" + string.Join("\n", c.Enterprises.Select(f =>
                 $"{f.HomePort} freight company | Cash {f.Credits} CR | Capital {f.CapitalCredits} | Revenue {f.Revenue} | Procurement {f.Procurement} | Construction {f.Construction} | Berth fees {f.BerthFees} | Salvage {f.LiquidationProceeds} | Escrow {(c.Freight ?? Array.Empty<FreightVessel>()).Where(v => v.OwnerPort == f.HomePort && v.Trip != null).Sum(v => (decimal)v.Trip!.PaidCredits)}"));
+        if (c.Frontier is { } frontier)
+        {
+            settlements.Text += $"\n\nFRONTIER / {frontier.Site.Name}: {frontier.Stage}";
+            if (frontier.Expedition is { } expedition)
+                settlements.Text += $" | Sponsor {expedition.SponsorPort} | Settlers {expedition.Settlers} | Capital {expedition.Credits} CR | Departure day {expedition.DepartureSecond / 86400.0:F2} | Arrival day {expedition.ArrivalSecond / 86400.0:F2}";
+        }
         offers = Core.DeliveryOffers();
         offerChoice.Clear();
         foreach (var o in offers)
