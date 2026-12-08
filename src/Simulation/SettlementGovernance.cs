@@ -63,7 +63,7 @@ public sealed partial class SimulationCore
         for (int index = 0; index < ports.Length; index++)
         {
             var p = ports[index];
-            if (p.Governance is not { } g) continue;
+            if (p.Governance is not { } g || p.Industry?.Population == 0) continue;
             int days = g.ObservedDays + 1;
             int pressure = g.PressureDays + (EssentialPressure(p) ? 1 : 0);
             if (!review)
@@ -157,7 +157,7 @@ public sealed partial class SimulationCore
             if (p.Governance is { } g && (p.Industry == null || !Enum.IsDefined(g.Charter) ||
                 !Enum.IsDefined(g.Policy) || g.Confidence < 0 || g.Confidence > 100 ||
                 g.ShipReputation < -100 || g.ShipReputation > 100 ||
-                g.ObservedDays < 0 || g.ObservedDays > second / SecondsPerDay % 30 ||
+                g.ObservedDays < 0 || g.ObservedDays > (p.Industry.Population == 0 ? 30 : second / SecondsPerDay % 30) ||
                 g.PressureDays < 0 || g.PressureDays > g.ObservedDays ||
                 (g.ConfidenceEmergency && g.Confidence >= 60) ||
                 (!g.ConfidenceEmergency && g.Confidence <= 35)))
