@@ -51,8 +51,8 @@ for a second time system.
 3. Generalize the scheduler beyond a single voyage. Add deterministic recurring
    systems, same-timestamp ordering, player decisions, and a documented random
    stream for reproducible failures. Advance time to the next meaningful event.
-4. Extend the maintenance-specific crew model into general work assignments,
-   relationship types, individual goals, health, and personal history.
+4. Extend the maintenance-specific autonomy model into general work assignments,
+   long-term individual goals, health, and personal history.
    Introduce aging, education, retirement, birth/death and succession only once
    these consequences can be demonstrated in a small scenario.
 5. Add a constrained AI Director adapter. Provide verified world facts and
@@ -78,17 +78,55 @@ basis points. The lead contributes engineering competency scaled by morale
 modifier. Every ten assigned shifts raises engineering skill by one, capped
 at 100. A pair's shared shifts and trust (-50 to +50) persist independently
 of who leads. Trust improves when the team's repair output meets wear and
-declines otherwise. This is a cooperative work relationship, not a general
-friendship or romance model.
+declines otherwise. Working trust is separate from social affinity; neither represents romance.
 
 Below 60% condition, water demand increases by 25%, conservatively rounded
 to whole grams/person/day; restoration reverses that cost. Forecasts assume
 current rates, not future repairs or wear. The event history records
 assignment changes and threshold crossings. No external randomness is used.
 These numbers are provisional game balance, not an engineering failure
-probability or realistic life support model. There is no destruction state,
-parts inventory, shift fatigue, injury, or autonomous task selection yet.
+probability or realistic life support model. There is no destruction state, parts inventory or injury model yet. Fatigue and
+volunteer assignment apply in the managed modes described below.
 
-The voyage scene assigns Morgan and Sana by default and permits manual
-reassignment. Tests exercise degradation, restoration, individual training,
+The voyage scene starts in autonomous mode and permits captain orders. Tests exercise degradation, restoration, individual training,
 pair identity, persistence, and step-size invariance.
+
+## Autonomous crew behavior
+
+Each individual has a persistent personal priority (Duty, Learning, Social or
+Rest), fatigue (0–100), latest completed activity and accumulated study days.
+The voyage console starts with delegated maintenance, and the captain can
+override the selected team or return to delegation at any time.
+
+At each active voyage's whole-day boundary, after consumption and morale
+updates, eligible crew volunteer according to their engineering output,
+priority, fatigue and the urgency of the recycler's condition. The deterministic
+coordinator considers solo and paired teams, ranking their willingness with
+working trust and social affinity as small modifiers. Stable ordinal IDs break
+ties. No random or external AI call decides physical outcomes.
+
+A working shift adds 25 fatigue; fatigue reduces effective engineering output
+by up to half. Crew above the normal fatigue threshold will not volunteer
+unless ship condition is critical, and even then the most exhausted crew
+decline. Captain orders can compel work regardless of willingness. Unassigned
+crew recover, study or socialize according to their priority and fatigue.
+Ten study days increase engineering competency by one. Social crew choose
+available companions, favor familiar ones, and gain persistent social affinity.
+A friendship event is recorded when affinity first crosses ten. Unsuccessful
+working pairs accumulate friction; crossing the negative trust threshold
+records a conflict event. Professional trust and social affinity remain
+separate dimensions.
+
+Manual is the backward-compatible legacy mode: it retains the original
+maintenance behavior without personal activity or fatigue updates. CaptainOrders
+keeps the managed fatigue and personal activity rules while honoring a fixed
+team. Autonomous chooses teams daily. Existing saves without the new fields
+load with default priorities, no fatigue and zero social history.
+
+All scores, thresholds and priority choices are provisional balance settings.
+The model is daily and abstract, not a general-purpose cognitive agent, and
+does not simulate sleep schedules, dialogue, free movement, family formation,
+long-term goal changes or detailed emotions. The pair selection is intended
+for a small crew; large populations will require indexed relationships and
+a more scalable scheduler. The UI reports the last resolved day's activities,
+not live real-time actions.
