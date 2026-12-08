@@ -608,4 +608,6 @@ var activeBrief = director.GetDirectorBrief();
 var commitment = activeBrief.Encounters.Single(e => e.Id == "contract:" + directorContract.Id);
 Check(commitment.EvidenceIds.Contains("civic:mars") && commitment.EvidenceIds.Contains("ship:supplies") &&
     commitment.EvidenceIds.Contains(commitment.Id + ":cargo"), "contract story connects local politics and ship cargo");
+Check(waterOffer.Choices.Single().Preview!.Contains("Reserve 3000 station credits"), "contract preview derives escrow effect");
+Check(emergency.Encounters.First().Choices.Single(c => c.Kind == DirectorActionKind.FoodFirst).Preview!.Contains("Shortage: Food -> None"), "policy preview derives actual shortage relief");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
