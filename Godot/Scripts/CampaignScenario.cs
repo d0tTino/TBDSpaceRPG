@@ -40,6 +40,8 @@ public static class CampaignScenario
             new CargoStock(4000000, 80000000, 80000000, 40000000, 40000000, 500000));
         core.EnableSettlementGovernance("earth", CivicCharter.CooperativeCouncil);
         core.EnableSettlementGovernance("mars", CivicCharter.IndustrialDirectorate);
+        core.EnableSettlementResearch("earth", 6, 2000);
+        core.EnableSettlementResearch("mars", 12, 1000);
         return new CampaignNavigation(core);
     }
 }
