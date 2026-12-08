@@ -61,7 +61,7 @@ public sealed partial class SimulationCore
 
         // A daily maintenance assignment reserves those adults from production.
         // Production uses shared operator capacity, not a second task scheduler.
-        int operators = s.Crew.Count(c => c.LifeStage == LifeStage.Adult &&
+        int operators = s.Crew.Count(c => c.LifeStage == LifeStage.Adult && !Protected(c) &&
             c.Id != s.Maintenance?.LeadId && c.Id != s.Maintenance?.AssistantId);
         bool foodAvailable = operators > 0 && d.FoodGramsPerDay > 0;
         bool partsAvailable = operators > 0 && d.PartsGramsPerDay > 0;
