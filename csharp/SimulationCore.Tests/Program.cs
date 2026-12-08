@@ -1360,4 +1360,85 @@ var companyArc = distressedCompany.GetNarrativeArcs().Single(a => a.Id == "enter
 Check(companyArc.RelatedArcIds.Contains("fleet:freight-earth") && companyArc.Milestones.Any(m => m.Text.Contains("EnterpriseFounded")) &&
     companyArc.Milestones.Any(m => m.Text.Contains("FreighterLiquidated")), "enterprise archive traces formation and real vessel disposition");
 Check(distressedCompany.GetDirectorBrief().Encounters.Any(e => e.Id == "enterprise:earth" && e.RelatedArcIds!.Contains(e.Id)), "actual distress creates grounded company narrative");
+// Frontier population and capital remain in custody until a physical arrival.
+SimulationCore FrontierMarkets()
+{
+    var s = ResearchPorts().Snapshot();
+    var ports = s.Campaign!.Settlements.ToArray();
+    var p = ports[0];
+    ports[0] = p with { Stock = new CargoStock(30000000, 60000000, 200000000, 50000000, 40000000, 3000000),
+        Industry = p.Industry! with { Population = 30,
+            ProductionPerDay = new CargoStock(30000, 60000, 0, 0, 0, 1000) } };
+    var result = SimulationCore.Restore(s with { Campaign = s.Campaign with { Settlements = ports } });
+    result.EnableSettlementGovernance("earth", CivicCharter.CooperativeCouncil);
+    result.EnableSettlementGovernance("mars", CivicCharter.IndustrialDirectorate);
+    result.EnableFreight();
+    result.EnableEnterprises();
+    result.EnableFrontier();
+    return result;
+}
+decimal FrontierMoney(WorldState s) => AllMoney(s) +
+    (s.Campaign!.Frontier is { Stage: ColonyStage.Waiting or ColonyStage.InFlight, Expedition: not null } f ? f.Expedition.Credits : 0);
+int FrontierPopulation(WorldState s) => s.Campaign!.Settlements.Sum(p => p.Industry?.Population ?? 0) +
+    (s.Campaign.Frontier is { Stage: ColonyStage.Waiting or ColonyStage.InFlight, Expedition: not null } f ? f.Expedition.Settlers : 0);
+var frontierMarket = FrontierMarkets();
+var frontierStart = frontierMarket.Snapshot();
+var frontierTotal = FrontierMoney(frontierStart);
+var populationTotal = FrontierPopulation(frontierStart);
+frontierMarket.AdvanceTo(90 * Day);
+Check(frontierMarket.Snapshot().Campaign!.Frontier!.Stage == ColonyStage.Unclaimed, "no expedition before operational prerequisite");
+frontierMarket.AdvanceTo(119 * Day);
+var beforeColony = frontierMarket.Snapshot();
+var noFrontier = SimulationCore.Restore(beforeColony with { Campaign = beforeColony.Campaign! with { Frontier = null } });
+noFrontier.AdvanceTo(120 * Day);
+frontierMarket.AdvanceTo(120 * Day);
+var colonyBooking = frontierMarket.Snapshot();
+var expedition = colonyBooking.Campaign!.Frontier!.Expedition!;
+Check(expedition != null && expedition.SponsorPort == "earth" && colonyBooking.Campaign.Settlements.Length == 2, "qualified settlement commissions expedition but no phantom port");
+Check(colonyBooking.Campaign.Settlements[0].Industry!.Population == noFrontier.Snapshot().Campaign!.Settlements[0].Industry!.Population - expedition.Settlers, "actual emigrants removed at booking");
+Check(FrontierPopulation(colonyBooking) == populationTotal && FrontierMoney(colonyBooking) == frontierTotal, "people and money conserved in transit");
+var uncommittedStock = noFrontier.Snapshot().Campaign!.Settlements[0].Stock;
+var committedStock = colonyBooking.Campaign.Settlements[0].Stock;
+Check(uncommittedStock.Food - committedStock.Food == expedition.Supplies.Food &&
+    uncommittedStock.Water - committedStock.Water == expedition.Supplies.Water, "entire wait and flight provisions debited");
+Check(uncommittedStock.Material - committedStock.Material == expedition.Supplies.Material + SimulationCore.ColonyHullGrams &&
+    uncommittedStock.Parts - committedStock.Parts == expedition.Supplies.Parts + SimulationCore.ColonyHullPartsGrams, "habitat construction and starter stock finite");
+Check(uncommittedStock.Propellant - committedStock.Propellant == expedition.Supplies.Propellant + expedition.DepartureFuelGrams + expedition.ArrivalFuelGrams, "both burns and starter propellant reserved");
+Check(frontierMarket.GetDirectorBrief().Encounters.Any(e => e.Id == "colony:ceres" && e.RelatedArcIds!.Contains(e.Id)), "frontier encounter links exact expedition");
+frontierMarket.AdvanceTo(expedition.DepartureSecond - 1);
+Check(frontierMarket.Snapshot().Campaign!.Frontier!.Stage == ColonyStage.Waiting, "real orbital waiting window");
+frontierMarket.AdvanceTo(expedition.DepartureSecond);
+Check(frontierMarket.Snapshot().Campaign!.Frontier!.Stage == ColonyStage.InFlight, "exact departure");
+var frontierClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(frontierMarket))!);
+frontierMarket.AdvanceTo(expedition.ArrivalSecond - 1);
+for (long t = expedition.DepartureSecond + 17 * Day + 127; t < expedition.ArrivalSecond - 1; t += 17 * Day + 127)
+    frontierClone.AdvanceTo(t);
+frontierClone.AdvanceTo(expedition.ArrivalSecond - 1);
+Check(Canonical(frontierMarket) == Canonical(frontierClone), "frontier flight deterministic and reloadable");
+Check(frontierMarket.Snapshot().Campaign!.Settlements.Length == 2, "no trade or docking before arrival");
+frontierMarket.AdvanceTo(expedition.ArrivalSecond);
+frontierClone.AdvanceTo(expedition.ArrivalSecond);
+Check(Canonical(frontierMarket) == Canonical(frontierClone), "founding invariant across partitions");
+var foundedWorld = frontierMarket.Snapshot();
+var ceres = foundedWorld.Campaign!.Settlements.Single(p => p.Id == "ceres");
+Check(foundedWorld.Campaign.Frontier!.Stage == ColonyStage.Founded && ceres.Industry!.Population == expedition.Settlers, "physical arrival establishes outpost");
+Check(ceres.Stock == SimulationCore.ExpeditionRemaining(expedition, expedition.ArrivalSecond) &&
+    ceres.Stock.Food == 240000 && ceres.Stock.Water == 480000, "arriving stores net of transit consumption");
+Check(FrontierMoney(foundedWorld) == frontierTotal && FrontierPopulation(foundedWorld) == populationTotal, "founding transfers escrow and emigrants exactly once");
+Check(ceres.Governance != null && ceres.Research != null &&
+    foundedWorld.Campaign.Relations!.Length == 3 && foundedWorld.Campaign.Enterprises!.Any(f => f.HomePort == "ceres"), "outpost joins political scientific and enterprise systems");
+Check(frontierMarket.GetNarrativeArcs().Single(a => a.Id == "colony:ceres").Status == NarrativeArcStatus.Completed, "founding retained in archive");
+Check(Canonical(frontierMarket) == Canonical(SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(frontierMarket))!)), "founded colony reloads");
+frontierMarket.AdvanceTo((expedition.ArrivalSecond / Day + 2) * Day);
+Check(frontierMarket.Snapshot().Campaign!.Settlements.Single(p => p.Id == "ceres").Industry!.DaysOperated >= 1 &&
+    frontierMarket.Snapshot().History.Count(h => h.Kind == HistoryKind.ColonyFounded) == 1, "colony economy advances independently, no duplicate founding");
+Reject<InvalidDataException>(() => SimulationCore.Restore(foundedWorld with { Campaign = foundedWorld.Campaign with {
+    Frontier = foundedWorld.Campaign.Frontier with { Stage = ColonyStage.InFlight } } }), "premature port registry rejected");
+var insufficientColony = FrontierMarkets();
+insufficientColony.AdvanceTo(119 * Day);
+var insufficientState = insufficientColony.Snapshot();
+insufficientState.Campaign!.Settlements[0] = insufficientState.Campaign.Settlements[0] with { Credits = 0 };
+var noCapitalColony = SimulationCore.Restore(insufficientState);
+noCapitalColony.AdvanceTo(120 * Day);
+Check(noCapitalColony.Snapshot().Campaign!.Frontier!.Stage == ColonyStage.Unclaimed, "unfunded expedition cannot launch");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
