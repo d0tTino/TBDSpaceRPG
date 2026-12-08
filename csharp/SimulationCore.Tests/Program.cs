@@ -100,4 +100,51 @@ Check(sim.Snapshot().Crew[0].Id == "a", "snapshot isolation");
 Reject<InvalidDataException>(() => SimulationCore.Restore(sim.Snapshot() with { FuelGrams = -1 }), "invalid inventory");
 Reject<InvalidDataException>(() => SimulationCore.Restore(sim.Snapshot() with { SchemaVersion = 999 }), "unknown version");
 Reject<InvalidDataException>(() => SimulationCore.Restore(sim.Snapshot() with { Stage = VoyageStage.Waiting }), "invalid stage");
+// Rationing is a player decision with a persistent personal cost.
+var rationed = New(food: 16000, water: 100000);
+rationed.ScheduleVoyage("Mars", 0, 10 * Day, 3000, 2000);
+Check(rationed.Forecast().FoodBalanceAtArrivalGrams == -4000, "normal ration forecast");
+Check(rationed.Forecast().SecondsUntilShortage == 8 * Day, "shortage forecast");
+rationed.SetRations(RationPolicy.Reduced);
+Check(rationed.Forecast().FoodBalanceAtArrivalGrams == 1000, "rationing enables arrival");
+rationed.AdvanceTo(10 * Day);
+Check(rationed.Snapshot().Stage == VoyageStage.Arrived, "rationed voyage arrives");
+Check(rationed.Snapshot().FoodGrams == 1000, "reduced consumption");
+Check(rationed.Snapshot().Crew.All(c => c.Morale == 80), "individual morale penalty");
+Check(rationed.Snapshot().History.Count(e => e.Kind == HistoryKind.RationPolicyChanged) == 1, "decision recorded");
+rationed.SetRations(RationPolicy.Reduced);
+Check(rationed.Snapshot().History.Count(e => e.Kind == HistoryKind.RationPolicyChanged) == 1, "duplicate policy idempotent");
+var replay = New(food: 16000, water: 100000);
+replay.ScheduleVoyage("Mars", 0, 10 * Day, 3000, 2000);
+replay.SetRations(RationPolicy.Reduced);
+for (long t = 1739; t < 10 * Day; t += 1739) replay.AdvanceTo(t);
+replay.AdvanceTo(10 * Day);
+Check(Canonical(rationed) == Canonical(replay), "rationing step-size invariance");
+rationed.Resupply(10000, 10000, 0);
+rationed.SetRations(RationPolicy.Normal);
+rationed.AdvanceTo(11 * Day);
+Check(rationed.Snapshot().Crew.All(c => c.Morale == 81), "normal rations recover morale");
+Reject<ArgumentOutOfRangeException>(() => rationed.SetRations((RationPolicy)99), "unknown policy");
+var distinct = SimulationCore.Create(new[] {
+    new CrewMember("a", "Ada", "Pilot", -Day, RationStressPerDay: 1),
+    new CrewMember("b", "Morgan", "Engineer", -Day, RationStressPerDay: 3)
+}, new ConsumptionRates(1000, 2000), 100000, 100000, 0);
+distinct.SetRations(RationPolicy.Reduced);
+distinct.AdvanceTo(5 * Day);
+Check(distinct.Snapshot().Crew[0].Morale == 95 && distinct.Snapshot().Crew[1].Morale == 85, "individual sensitivity");
+var resumedRations = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(distinct))!);
+Check(Canonical(distinct) == Canonical(resumedRations), "ration and morale round-trip");
+distinct.AdvanceTo(6 * Day + 17);
+resumedRations.AdvanceTo(6 * Day + 17);
+Check(Canonical(distinct) == Canonical(resumedRations), "ration save/resume determinism");
+var oldJson = System.Text.Json.Nodes.JsonNode.Parse(Canonical(New()))!.AsObject();
+oldJson.Remove("Rations");
+foreach (var member in oldJson["Crew"]!.AsArray())
+{
+    member!.AsObject().Remove("MoraleUnits");
+    member.AsObject().Remove("RationStressPerDay");
+    member.AsObject().Remove("Morale");
+}
+var old = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(oldJson.ToJsonString())!);
+Check(old.Snapshot().Rations == RationPolicy.Normal && old.Snapshot().Crew.All(c => c.Morale == 100), "older save defaults");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
