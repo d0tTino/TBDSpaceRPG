@@ -199,7 +199,10 @@ public sealed partial class SimulationCore
                 long rate = member.RationStressPerDay;
                 units = seconds > units / rate ? 0 : units - seconds * rate;
             }
-            return member with { MoraleUnits = units };
+            var agency = member.Agency;
+            if (agency != null && member.LifeStage != LifeStage.Child && state.Rations == RationPolicy.Reduced)
+                agency = agency with { ReducedSecondsSinceReview = checked(agency.ReducedSecondsSinceReview + seconds) };
+            return member with { MoraleUnits = units, Agency = agency };
         }).ToArray();
     }
 
