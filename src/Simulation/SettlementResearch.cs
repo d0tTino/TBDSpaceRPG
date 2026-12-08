@@ -189,7 +189,7 @@ public sealed partial class SimulationCore
             var station = p?.Research?.Knowledge.SingleOrDefault(k => k.Technology == l.Technology);
             var ship = s.Research?.Knowledge.SingleOrDefault(k => k.Technology == l.Technology);
             if (station == null || ship == null || station.KnownSecond == null || ship.DiscoveredSecond == null ||
-                (l.ShipPurchases ? ship.LicensedFrom != l.PortId || ship.DiscoveredSecond != l.Second || station.KnownSecond > l.Second :
+                (l.ShipPurchases ? station.Licensed || ship.LicensedFrom != l.PortId || ship.DiscoveredSecond != l.Second || station.KnownSecond > l.Second :
                     !station.Licensed || station.KnownSecond != l.Second || ship.DiscoveredSecond > l.Second))
                 throw new InvalidDataException("License does not match knowledge provenance.");
             previous = l.Second;
