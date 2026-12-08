@@ -131,14 +131,14 @@ public sealed partial class SimulationCore
                 c.EngineeringSkill >= 50 && c.EngineeringSkill > student.EngineeringSkill;
             var incumbent = crew.FirstOrDefault(c => c.Id == student.MentorId && Qualified(c));
             // A missed session does not dissolve a long-term mentorship.
-            if (incumbent != null && (Protected(incumbent) || incumbent.Fatigue >= 75 || used.Contains(incumbent.Id)))
+            if (incumbent != null && (Protected(incumbent) || ResearchReserved(state, incumbent) || incumbent.Fatigue >= 75 || used.Contains(incumbent.Id)))
                 continue;
             var teacher = incumbent ?? crew.Where(c => Qualified(c) && !used.Contains(c.Id))
                 .OrderByDescending(c => c.Id == state.LifeCycles!.ChiefEngineerId)
                 .ThenByDescending(c => c.Id == student.ParentOneId || c.Id == student.ParentTwoId)
                 .ThenByDescending(c => c.EngineeringSkill).ThenBy(c => c.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
-            if (teacher == null || Protected(teacher) || teacher.Fatigue >= 75) continue;
+            if (teacher == null || Protected(teacher) || ResearchReserved(state, teacher) || teacher.Fatigue >= 75) continue;
             used.Add(teacher.Id);
             if (student.MentorId != teacher.Id)
                 Record(HistoryKind.MentorAssigned, $"{teacher.Id} mentors {student.Id}", new HistorySubjects(CrewId: student.Id, OtherCrewId: teacher.Id));
