@@ -13,6 +13,8 @@ public partial class CampaignConsole : Control
     private OptionButton destination = null!, commodity = null!, parent = null!;
     private SpinBox quantity = null!;
     private VBoxContainer directorPanel = null!;
+    private string? directorPresentation;
+    private string? directorPresentationRevision;
     private const int VisibleDirectorEncounters = 12;
     private OptionButton offerChoice = null!, contractChoice = null!;
     private Label settlements = null!, deliveries = null!;
@@ -38,6 +40,7 @@ public partial class CampaignConsole : Control
         content.AddChild(new Label { Text = "NARRATIVE DIRECTOR / CURRENT SITUATION" });
         Button(content, "Export grounded briefing JSON", () => System.IO.File.WriteAllText(
             ProjectSettings.GlobalizePath("user://director-brief.json"), Core.ExportDirectorBrief()));
+        Button(content, "Import presentation ranking", ImportDirectorPresentation);
         directorPanel = new VBoxContainer();
         content.AddChild(directorPanel);
         content.AddChild(new Label { Text = "NAVIGATION" });
@@ -175,6 +178,18 @@ public partial class CampaignConsole : Control
         Core.DeliverContract(activeContracts[selected].Id);
     }
 
+    private void ImportDirectorPresentation()
+    {
+        var path = ProjectSettings.GlobalizePath("user://director-ranking.json");
+        if (new System.IO.FileInfo(path).Length > 2 * 1024 * 1024)
+            throw new InvalidOperationException("Presentation file is too large.");
+        string json = System.IO.File.ReadAllText(path);
+        var brief = Core.GetDirectorBrief();
+        _ = SimulationCore.ReadDirectorPresentation(brief, json);
+        directorPresentation = json;
+        directorPresentationRevision = brief.Revision;
+    }
+
     private void RefreshDirector()
     {
         foreach (Node child in directorPanel.GetChildren())
@@ -189,7 +204,14 @@ public partial class CampaignConsole : Control
             Output(directorPanel).Text = "No significant current encounters.";
             return;
         }
-        foreach (var encounter in brief.Encounters.Take(VisibleDirectorEncounters))
+        if (directorPresentationRevision != brief.Revision)
+        {
+            directorPresentation = null;
+            directorPresentationRevision = null;
+        }
+        var ordered = directorPresentation == null ? brief.Encounters :
+            SimulationCore.ReadDirectorPresentation(brief, directorPresentation);
+        foreach (var encounter in ordered.Take(VisibleDirectorEncounters))
         {
             var title = Output(directorPanel);
             title.Text = encounter.Title;
