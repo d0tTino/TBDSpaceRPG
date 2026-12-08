@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory, EnterpriseHistory }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -44,6 +44,8 @@ public sealed partial class SimulationCore
             HistoryKind.MentorAssigned => crewOnly && Crew(x.CrewId) && Crew(x.OtherCrewId) && x.CrewId != x.OtherCrewId,
             HistoryKind.EngineeringSuccession => crewOnly && (x.CrewId == null || Crew(x.CrewId)) &&
                 (x.OtherCrewId == null || Crew(x.OtherCrewId)) && x.CrewId != x.OtherCrewId,
+            HistoryKind.EnterpriseFounded => portOnly && x.ContractId == null && x.BallotId == null && Port(x.PortId) &&
+                s.Campaign?.Enterprises?.Any(f => f.HomePort == x.PortId && f.FoundedSecond == e.Second) == true,
             HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
                 HistoryKind.SettlementShortage or HistoryKind.SettlementRecovery or HistoryKind.CargoTraded =>
                 portOnly && Port(x.PortId) && x.ContractId == null,
@@ -255,7 +257,19 @@ public sealed partial class SimulationCore
         foreach (var vessel in s.Campaign?.Freight ?? Array.Empty<FreightVessel>())
             arcs.Add(new NarrativeArc("fleet:" + vessel.Id, NarrativeArcKind.FreightHistory, vessel.Stage == FreightStage.Retired ? NarrativeArcStatus.Completed : NarrativeArcStatus.Developing,
                 vessel.Id, $"Owner {vessel.OwnerPort}; location {vessel.PortId}; {vessel.Stage}; completed trips {vessel.CompletedTrips}.",
-                tagged.Where(e => e.Subjects!.FreightId == vessel.Id).Select(EventMilestone).ToArray(), Array.Empty<string>()));
+                tagged.Where(e => e.Subjects!.FreightId == vessel.Id).Select(EventMilestone).ToArray(),
+                s.Campaign!.Enterprises == null ? Array.Empty<string>() : new[] { "enterprise:" + vessel.OwnerPort }));
+        foreach (var firm in s.Campaign?.Enterprises ?? Array.Empty<FreightEnterprise>())
+        {
+            var ships = s.Campaign!.Freight!.Where(v => v.OwnerPort == firm.HomePort).ToArray();
+            var ids = ships.Select(v => v.Id).ToHashSet(StringComparer.Ordinal);
+            var events = tagged.Where(e => (e.Kind == HistoryKind.EnterpriseFounded && e.Subjects!.PortId == firm.HomePort) ||
+                (e.Subjects!.FreightId != null && ids.Contains(e.Subjects.FreightId))).ToArray();
+            arcs.Add(new NarrativeArc("enterprise:" + firm.HomePort, NarrativeArcKind.EnterpriseHistory,
+                NarrativeArcStatus.Developing, "Freight enterprise: " + firm.HomePort,
+                FormattableString.Invariant($"Cash {firm.Credits} credits; founding capital {firm.CapitalCredits}; earned revenue {firm.Revenue}; procurement {firm.Procurement}; construction {firm.Construction}; berth fees {firm.BerthFees}; salvage {firm.LiquidationProceeds}; active hulls {ships.Count(v => v.Stage != FreightStage.Retired)}."),
+                events.Select(EventMilestone).ToArray(), ships.Select(v => "fleet:" + v.Id).ToArray()));
+        }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
 
