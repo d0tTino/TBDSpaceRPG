@@ -10,7 +10,7 @@ public partial class VoyageConsole : Control
     private const double Au = 149597870.7;
     private MissionSimulation? simulation;
     private SpinBox phase = null!, food = null!, water = null!, fuel = null!, mass = null!, isp = null!;
-    private Label status = null!, history = null!, error = null!;
+    private Label status = null!, history = null!, error = null!, crewStatus = null!, forecast = null!;
     private VoyagePlot plot = null!;
     private string SavePath => ProjectSettings.GlobalizePath("user://voyage-save.json");
 
@@ -37,6 +37,10 @@ public partial class VoyageConsole : Control
         AddButton(row, "Advance 1 day", () => Advance(1));
         AddButton(row, "Advance 30 days", () => Advance(30));
         AddButton(row, "Next milestone", AdvanceMilestone);
+        var rationControls = new HBoxContainer();
+        content.AddChild(rationControls);
+        AddButton(rationControls, "Normal food rations", () => Require().Core.SetRations(RationPolicy.Normal));
+        AddButton(rationControls, "Reduced food rations", () => Require().Core.SetRations(RationPolicy.Reduced));
         var saves = new HBoxContainer();
         content.AddChild(saves);
         AddButton(saves, "Save voyage", () => Require().Core.Save(SavePath));
@@ -46,6 +50,10 @@ public partial class VoyageConsole : Control
         content.AddChild(error);
         status = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
         content.AddChild(status);
+        forecast = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        content.AddChild(forecast);
+        crewStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        content.AddChild(crewStatus);
         plot = new VoyagePlot { CustomMinimumSize = new Vector2(320, 310), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         content.AddChild(plot);
         history = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -127,10 +135,10 @@ public partial class VoyageConsole : Control
         const long year = 365 * SimulationCore.SecondsPerDay;
         var crew = new[]
         {
-            new CrewMember("01", "Ada", "Captain", -38 * year),
+            new CrewMember("01", "Ada", "Captain", -38 * year, RationStressPerDay: 1),
             new CrewMember("02", "Morgan", "Engineer", -30 * year),
             new CrewMember("03", "Ilya", "Pilot", -29 * year),
-            new CrewMember("04", "Rhea", "Medic", -33 * year),
+            new CrewMember("04", "Rhea", "Medic", -33 * year, RationStressPerDay: 3),
             new CrewMember("05", "Sana", "Scientist", -27 * year),
             new CrewMember("06", "Eli", "Communications", -26 * year)
         };
@@ -171,6 +179,11 @@ public partial class VoyageConsole : Control
         var v = s.Voyage!;
         status.Text = FormattableString.Invariant(
             $"Day {s.Second / 86400.0:F2} | {s.Stage} | Shortage: {s.Blocked}\nDeparture day {v.DepartureSecond / 86400.0:F2} | Arrival day {v.ArrivalSecond / 86400.0:F2}\nFood {s.FoodGrams / 1000000m:F3} t | Water {s.WaterGrams / 1000000m:F3} t | Fuel {s.FuelGrams / 1000000.0:F3} t\nCrew: {s.Crew.Length} | Departure burn {v.DepartureFuelGrams / 1000000.0:F3} t | Arrival burn {v.ArrivalFuelGrams / 1000000.0:F3} t");
+        var projection = simulation.Core.Forecast();
+        forecast.Text = FormattableString.Invariant(
+            $"Rations: {s.Rations} | Supply runway: {projection.SecondsUntilShortage / 86400.0:F1} days ({projection.LimitingSupply})\nProjected arrival balance: food {projection.FoodBalanceAtArrivalGrams / 1000000:F3} t; water {projection.WaterBalanceAtArrivalGrams / 1000000:F3} t");
+        crewStatus.Text = "CREW CONDITION / MORALE\n" + string.Join("\n", s.Crew.Select(member =>
+            FormattableString.Invariant($"{member.Name} | {member.Role} | {member.Morale:F1}/100")));
         plot.UpdateVoyage(simulation);
         history.Text = "MISSION HISTORY\n" + string.Join("\n", s.History.TakeLast(12)
             .Select(e => FormattableString.Invariant($"Day {e.Second / 86400.0:F2}  {e.Kind}: {e.Detail}")));
