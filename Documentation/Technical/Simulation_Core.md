@@ -307,3 +307,46 @@ No autonomous inter-settlement shipping, political factions, station
 population progression, technology progression, negotiation, or narrative
 director is implemented. Initial populations, stock, rates, prices and
 deadline are scenario parameters, not canonical setting lore.
+
+## Settlement governance and diplomacy
+
+New campaigns give Earth a Cooperative Council charter and Mars an
+Industrial Directorate charter. These fictional institutions are provisional
+scenario design, not established setting lore. Older saves without governance
+keep their former industry and market behavior. Each governed port stores
+public confidence (0–100), ship reputation (-100 to 100), civic policy,
+and the current month's observed and pressured days.
+
+A pressure day is a food or water shortage or essential stock below half
+target. At every 30th world-day boundary, a council adopts emergency
+conservation after pressure on at least half observed days; a directorate
+requires three quarters. Conservation reduces resident food and water demand
+by 20%, not industrial demand. It carries a small monthly confidence cost.
+A complete pressure-free review with both essential reserves at least 75%
+of target can restore normal policy. Sustained pressure lowers confidence;
+recovery improves it. Confidence crisis begins at 35 and clears at 60,
+with threshold transitions recorded rather than repeated each day.
+
+Each pair of governed settlements has symmetric diplomatic standing.
+Monthly reviews improve standing by two when neither port is pressured,
+reduce it by three when only one is pressured, or by one when both are
+pressured. Standing is bounded to [-100,100]; strained relations begin at
+-25 and cooperative relations at +25. This is a simplified resource-tension
+proxy, not a simulation of negotiation or military conflict. Arriving from
+a strained partner incurs a 10% purchase surcharge. A completed delivery
+raises local ship reputation by ten; expiry lowers it by eight. Reputation
+at +20 or -20 changes the purchase quote by -10% or +10%, respectively.
+Purchase quotes are rounded upward and cannot fall below sale prices.
+The last completed leg determines the bilateral surcharge, not cargo
+provenance. All ordinary exchanges use the same quote displayed by the UI;
+contract rewards remain locked and funded in escrow.
+
+The campaign displays both civic reports, diplomatic standing, ship reputation
+and actual buy/sell prices. The regression scenario tests scarcity,
+conservation, confidence crisis, strained relations, a tariff, a real
+cargo delivery, relief, subsequent policy reversal and confidence recovery
+over 780 days. The round-trip Godot smoke verifies successful delivery
+reputation and persistent diplomatic records. Culture and governance are
+still aggregate fixed charters; there are no elections, migration,
+political actors, treaties, autonomous fleets, technology trees, or AI
+Director. No graphical human playtest has been performed.
