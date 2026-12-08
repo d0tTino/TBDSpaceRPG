@@ -51,6 +51,42 @@ public partial class VoyageConsole : Control
         history = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
         content.AddChild(history);
         Refresh();
+        if (OS.GetCmdlineUserArgs().Contains("--voyage-smoke"))
+            Callable.From(RunSmoke).CallDeferred();
+    }
+
+    private void RunSmoke()
+    {
+        string temporary = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+            "tbd-voyage-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            Start();
+            Advance(30);
+            var before = Require().Core.Snapshot();
+            if (before.Stage != VoyageStage.InFlight)
+                throw new InvalidOperationException("Expected a voyage in flight.");
+            Require().Core.Save(temporary);
+            simulation = new MissionSimulation(SimulationCore.Load(temporary));
+            if (Require().Core.Snapshot().Second != before.Second)
+                throw new InvalidOperationException("Saved clock did not restore.");
+            AdvanceMilestone();
+            var after = Require().Core.Snapshot();
+            if (after.Stage != VoyageStage.Arrived || after.Blocked != ResourceShortage.None)
+                throw new InvalidOperationException("Default voyage did not arrive.");
+            Refresh();
+            GD.Print("VOYAGE_SMOKE_PASSED");
+            GetTree().Quit(0);
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr(ex);
+            GetTree().Quit(1);
+        }
+        finally
+        {
+            if (System.IO.File.Exists(temporary)) System.IO.File.Delete(temporary);
+        }
     }
 
     private static SpinBox Field(VBoxContainer parent, string name, double min, double max,
