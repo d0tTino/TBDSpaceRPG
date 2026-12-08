@@ -10,7 +10,8 @@ namespace SpaceRpg.Simulation;
 
 public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract }
 public sealed record DirectorFact(string Id, string Text);
-public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null);
+public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null,
+    string? Preview = null);
 public sealed record DirectorEncounter(string Id, int Priority, string Title, string Summary, string[] EvidenceIds, DirectorChoice[] Choices);
 public sealed record DirectorBrief(string Revision, long Second, DirectorFact[] Facts, DirectorEncounter[] Encounters);
 public sealed record DirectorPresentation(string Revision, string[] RankedIds);
@@ -37,13 +38,41 @@ public sealed partial class SimulationCore
         {
             // Choices are capabilities, not arbitrary generated commands. Dry-run
             // against a fresh snapshot to avoid advertising presently invalid ones.
-            var valid = choices.Where(choice =>
+            var valid = new List<DirectorChoice>();
+            foreach (var choice in choices)
             {
-                try { Restore(s).ApplyDirectorChoice(choice); return true; }
+                try
+                {
+                    var trial = Restore(s);
+                    trial.ApplyDirectorChoice(choice);
+                    var after = trial.Snapshot();
+                    var projected = trial.Forecast();
+                    var effects = new List<string>();
+                    if (s.Campaign != null && after.Campaign!.Credits != s.Campaign.Credits)
+                        effects.Add(FormattableString.Invariant($"Ship credits {s.Campaign.Credits} -> {after.Campaign.Credits}."));
+                    if (s.FoodUnits != after.FoodUnits)
+                        effects.Add(FormattableString.Invariant($"Food {s.FoodGrams / 1000m:F2} -> {after.FoodGrams / 1000m:F2} kg."));
+                    if (s.WaterUnits != after.WaterUnits)
+                        effects.Add(FormattableString.Invariant($"Water {s.WaterGrams / 1000m:F2} -> {after.WaterGrams / 1000m:F2} kg."));
+                    string RunwayText(long seconds) => seconds == long.MaxValue ? "no modeled limit" :
+                        FormattableString.Invariant($"{seconds / 86400.0:F1} days");
+                    if (forecast.SecondsUntilShortage != projected.SecondsUntilShortage)
+                        effects.Add($"Current-rate supply runway: {RunwayText(forecast.SecondsUntilShortage)} -> {RunwayText(projected.SecondsUntilShortage)}.");
+                    if (s.Blocked != after.Blocked) effects.Add($"Shortage: {s.Blocked} -> {after.Blocked}.");
+                    if (choice.Kind == DirectorActionKind.AcceptDelivery)
+                    {
+                        var contract = after.Campaign!.Contracts!.Last();
+                        effects.Add(FormattableString.Invariant($"Reserve {contract.RewardCredits} station credits; delivery due day {contract.DeadlineSecond / 86400}."));
+                    }
+                    if (choice.Kind == DirectorActionKind.DeliverContract)
+                        effects.Add("Completes the active contract and transfers its cargo.");
+                    if (effects.Count == 0) effects.Add("Changes policy or staffing; future outcomes depend on simulation conditions.");
+                    valid.Add(choice with { Preview = string.Join(" ", effects) });
+                }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.IO.InvalidDataException or OverflowException)
-                { return false; }
-            }).ToArray();
-            encounters.Add(new DirectorEncounter(id, priority, title, summary, evidence.ToArray(), valid));
+                { /* Unavailable commands do not become player choices. */ }
+            }
+            encounters.Add(new DirectorEncounter(id, priority, title, summary, evidence.ToArray(), valid.ToArray()));
         }
         string Invariant(FormattableString value) => value.ToString(CultureInfo.InvariantCulture);
         var resources = Fact("ship:supplies", Invariant($"Food {s.FoodGrams / 1000m:F2} kg; water {s.WaterGrams / 1000m:F2} kg; blocked {s.Blocked}; rations {s.Rations}."));
