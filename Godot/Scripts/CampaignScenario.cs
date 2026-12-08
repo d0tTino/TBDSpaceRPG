@@ -25,6 +25,15 @@ public static class CampaignScenario
             new CargoStock(4000000, 30000000, 100000000, 40000000, 40000000, 500000),
             new CargoStock(6, 3, 3, 4, 2, 12), 1000000);
         core.EnableCampaign("earth", 200000, 20000000, 30000000, 100000000, 3000, new[] { earth, mars });
+        var capacity = new CargoStock(50000000, 150000000, 300000000, 150000000, 150000000, 10000000);
+        core.EnableSettlementIndustry("earth", 500,
+            new CargoStock(510000, 1010000, 10000, 10000, 1000, 1000),
+            new CargoStock(0, 0, 10000, 10000, 2000, 1000), capacity,
+            new CargoStock(8000000, 80000000, 100000000, 80000000, 20000000, 1000000));
+        core.EnableSettlementIndustry("mars", 200,
+            new CargoStock(195000, 390000, 5000, 1000, 20000, 100),
+            new CargoStock(0, 0, 5000, 2000, 10000, 100), capacity,
+            new CargoStock(4000000, 80000000, 80000000, 40000000, 40000000, 500000));
         return new CampaignNavigation(core);
     }
 }
