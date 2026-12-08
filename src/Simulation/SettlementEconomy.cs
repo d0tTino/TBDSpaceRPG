@@ -44,13 +44,18 @@ public sealed partial class SimulationCore
         Record(HistoryKind.SettlementIndustryEnabled, portId);
     }
 
-    private static long DailyDemand(SettlementIndustry i, Cargo cargo) =>
-        checked(i.ConsumptionPerDay.Get(cargo) + (cargo switch
+    private static long DailyDemand(Settlement p, Cargo cargo)
+    {
+        var i = p.Industry!;
+        long resident = cargo switch
         {
             Cargo.Food => i.Population * 1000L,
             Cargo.Water => i.Population * 2000L,
             _ => 0L
-        }));
+        };
+        if (p.Governance?.Policy == CivicPolicy.EmergencyConservation) resident = resident * 4 / 5;
+        return checked(i.ConsumptionPerDay.Get(cargo) + resident);
+    }
 
     private static Settlement Reprice(Settlement p)
     {
@@ -82,7 +87,7 @@ public sealed partial class SimulationCore
             {
                 // Production can satisfy same-day demand even if storage is full.
                 long available = checked(stock.Get(cargo) + i.ProductionPerDay.Get(cargo));
-                long demand = DailyDemand(i, cargo);
+                long demand = DailyDemand(p, cargo);
                 long consumed = Math.Min(available, demand);
                 long missing = demand - consumed;
                 stock = stock.Set(cargo, Math.Min(i.Capacity.Get(cargo), available - consumed));
@@ -107,10 +112,12 @@ public sealed partial class SimulationCore
                 if (contract.Status != ContractStatus.Accepted || contract.DeadlineSecond > state.Second) continue;
                 int port = Array.FindIndex(ports, p => p.Id == contract.PortId);
                 ports[port] = ports[port] with { Credits = checked(ports[port].Credits + contract.RewardCredits) };
+                ports[port] = AdjustReputation(ports[port], -8);
                 contracts[index] = contract with { Status = ContractStatus.Expired, ResolvedSecond = state.Second };
                 Record(HistoryKind.ContractExpired, contract.Id);
             }
         state = state with { Campaign = c with { Settlements = ports, Contracts = contracts } };
+        ResolveGovernance();
     }
 
     public DeliveryOffer[] DeliveryOffers()
