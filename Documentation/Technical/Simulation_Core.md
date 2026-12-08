@@ -769,3 +769,63 @@ insurance, interception, cancellation, empty repositioning or physical
 docking animation. Fleet hardware and consumed fuel are explicitly removed
 from station stock but not simulated as separate salvageable components.
 Rates, thresholds and vessel specifications are provisional scenario choices.
+
+## Commercial freight enterprises
+
+New campaigns enable an optional commercial layer immediately after enabling
+freight, before any public hull has been constructed. Existing public freight
+saves retain the prior common-carrier behavior; there is no automatic
+privatization. An industrial settlement with sufficient treasury funds transfers
+100,000 credits into its local enterprise at founding (scenario-configurable).
+This is one-time publicly supplied capital, not newly created currency.
+Each enterprise owns its own cash, construction and procurement expenditures,
+earned revenue, berth fees, and liquidation proceeds. Its cash reconciles to
+capital plus earned revenue and liquidation proceeds minus expenditures.
+
+Commercial ship construction requires both the real material/parts reserves
+and payment to the home settlement at its posted prices. The first hull is
+funded from capital; a later hull requires positive cumulative operating
+earnings (delivered revenue above procurement and berth fees), sufficient
+construction stock, and cash remaining after construction of at least one
+quarter of founding capital. At most two non-retired hulls and sixteen total
+historical hulls are allowed per enterprise. This is a provisional bound,
+not a general shipbuilding market or a full accounting depreciation model.
+
+The prior shortage-driven booking and orbital transfer constraints still apply.
+For a commercial shipment, the enterprise buys the cargo at the origin's
+posted price, pays for the exact fuel rounded up to whole credits, and pays
+a 100-credit origin service fee. The destination reserves the gross payment
+at its own posted cargo price. Only shipments with positive immediate
+transaction margin and affordable working capital are booked; the order of
+candidate evaluation remains stable and essential-first, not a global
+profit-optimizing route auction. The buyer's money is held in the trip until
+complete unloading, including warehouse-congestion delays, and then credited
+once as earned revenue. It cannot fund another purchase before receipt.
+Player delivery-contract escrow is separate. All transactions preserve the
+combined cash plus outstanding escrows of player, settlements and firms.
+
+Every thirtieth simulated day a docked or mothballed hull is reviewed for a
+100-credit host berth fee; no berth charge is applied while waiting for
+departure, in flight, or unloading. An enterprise unable to pay attempts to
+sell and dismantle the hull at the current host. Half the original material
+and parts quantities become salvage stock, bought for half their current
+posted value (integer rounding). Sale requires available buyer funds and
+storage; otherwise the vessel becomes mothballed and cannot dispatch.
+Later reviews can reactivate it if cash permits, or retry salvage. Retired
+hulls persist as historical records and cannot operate. A firm without
+working capital is not automatically recapitalized, and the simulation has
+no debt, creditor priority, bankruptcy court, equity trading, or autonomous
+private investors. Capital and construction, costs, and future proceeds are
+different concepts; positive shipment margin does not guarantee full
+enterprise profitability.
+
+The campaign exposes enterprise financial ledgers and pending proceeds.
+The Director reports commercial distress from actual cash and hull state.
+The archive links enterprise formation to its vessels and their construction,
+booking, arrival, delivery, mothballing and liquidation milestones. The
+regressions test money conservation including both kinds of escrow, company
+financing and affordability, save/load and exact orbital timing, profit-funded
+expansion, liquidation and limited salvage, blocked warehouse revenue, and
+structured enterprise/vessel history. Balance and owner records are validated
+on restore. Provisional gameplay rates are deliberately documented; no
+arbitrary monetary injection is required to sustain a company.
