@@ -95,9 +95,9 @@ public sealed partial class SimulationCore
                 int bit = 1 << (int)cargo;
                 if (missing > 0) mask |= bit;
                 if (missing > 0 && (i.ShortageMask & bit) == 0)
-                    Record(HistoryKind.SettlementShortage, $"{p.Id}: {cargo}");
+                    Record(HistoryKind.SettlementShortage, $"{p.Id}: {cargo}", new HistorySubjects(PortId: p.Id));
                 else if (missing == 0 && (i.ShortageMask & bit) != 0)
-                    Record(HistoryKind.SettlementRecovery, $"{p.Id}: {cargo}");
+                    Record(HistoryKind.SettlementRecovery, $"{p.Id}: {cargo}", new HistorySubjects(PortId: p.Id));
             }
             ports[index] = Reprice(p with { Stock = stock, Industry = i with
             {
@@ -115,7 +115,7 @@ public sealed partial class SimulationCore
                 int? reputation = ports[port].Governance?.ShipReputation;
                 ports[port] = AdjustReputation(ports[port], -8);
                 contracts[index] = contract with { Status = ContractStatus.Expired, ResolvedSecond = state.Second };
-                Record(HistoryKind.ContractExpired, contract.Id);
+                Record(HistoryKind.ContractExpired, contract.Id, new HistorySubjects(PortId: contract.PortId, ContractId: contract.Id));
                 if (reputation.HasValue && ports[port].Governance!.ShipReputation != reputation.Value)
                     Record(HistoryKind.ShipReputationChanged, $"{contract.PortId}: {reputation} -> {ports[port].Governance!.ShipReputation}");
             }
@@ -174,7 +174,7 @@ public sealed partial class SimulationCore
             offer.RewardCredits, state.Second, deadline);
         ports[index] = ports[index] with { Credits = ports[index].Credits - offer.RewardCredits };
         state = state with { Campaign = c with { Settlements = ports, Contracts = existing.Append(contract).ToArray() } };
-        Record(HistoryKind.ContractAccepted, $"{id}: {cargo} {offer.Kilograms} kg to {portId}; reward={offer.RewardCredits}");
+        Record(HistoryKind.ContractAccepted, $"{id}: {cargo} {offer.Kilograms} kg to {portId}; reward={offer.RewardCredits}", new HistorySubjects(PortId: portId, ContractId: id));
         return id;
     }
 
