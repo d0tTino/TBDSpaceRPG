@@ -9,9 +9,17 @@ namespace SpaceRpg.Simulation;
 public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
 [Flags]
 public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
-public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied, RationPolicyChanged }
+public enum RationPolicy { Normal, Reduced }
 
-public sealed record CrewMember(string Id, string Name, string Role, long BirthSecond);
+public sealed record CrewMember(string Id, string Name, string Role, long BirthSecond,
+    long MoraleUnits = 8640000, int RationStressPerDay = 2)
+{
+    public decimal Morale => MoraleUnits / 86400m;
+}
+public sealed record SupplyForecast(long SecondsUntilShortage, long? SecondsToArrival,
+    decimal? FoodBalanceAtArrivalGrams, decimal? WaterBalanceAtArrivalGrams,
+    ResourceShortage LimitingSupply);
 public sealed record ConsumptionRates(long FoodGramsPerPersonDay, long WaterGramsPerPersonDay);
 public sealed record TransferParameters(double OriginRadiusKm, double DestinationRadiusKm,
     double CentralMu, double OriginAngle, double DestinationAngle,
@@ -26,7 +34,8 @@ public sealed record HistoryEvent(long Sequence, long Second, HistoryKind Kind, 
 public sealed record WorldState(
     int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
     ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
-    VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History)
+    VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History,
+    RationPolicy Rations = RationPolicy.Normal)
 {
     public decimal FoodGrams => FoodUnits / 86400m;
     public decimal WaterGrams => WaterUnits / 86400m;
@@ -37,15 +46,19 @@ public sealed class SimulationCore
     public const long SecondsPerDay = 86400;
     private WorldState state;
     private readonly List<HistoryEvent> history;
-    private readonly long foodRate, waterRate;
+    private const long MaxMorale = 100 * SecondsPerDay;
+    private long FoodRate => checked(EffectiveFoodPerPerson(state.Rates, state.Rations) * state.Crew.LongLength);
+    private long WaterRate => checked(state.Rates.WaterGramsPerPersonDay * state.Crew.LongLength);
+    private static long EffectiveFoodPerPerson(ConsumptionRates rates, RationPolicy policy) =>
+        policy == RationPolicy.Reduced
+            ? rates.FoodGramsPerPersonDay - rates.FoodGramsPerPersonDay / 4
+            : rates.FoodGramsPerPersonDay;
 
     private SimulationCore(WorldState snapshot)
     {
         Validate(snapshot);
         state = snapshot with { Crew = snapshot.Crew.ToArray(), History = Array.Empty<HistoryEvent>() };
         history = new List<HistoryEvent>(snapshot.History);
-        foodRate = checked(state.Rates.FoodGramsPerPersonDay * state.Crew.LongLength);
-        waterRate = checked(state.Rates.WaterGramsPerPersonDay * state.Crew.LongLength);
     }
 
     public static SimulationCore Create(IEnumerable<CrewMember> crew, ConsumptionRates rates,
@@ -104,6 +117,7 @@ public sealed class SimulationCore
                 _ => targetSecond
             };
             long wanted = Math.Min(targetSecond, boundary) - state.Second;
+            long foodRate = FoodRate, waterRate = WaterRate;
             long available = Math.Min(state.FoodUnits / foodRate, state.WaterUnits / waterRate);
             long step = Math.Min(wanted, available);
             if (step > 0)
@@ -112,7 +126,8 @@ public sealed class SimulationCore
                 {
                     Second = state.Second + step,
                     FoodUnits = state.FoodUnits - step * foodRate,
-                    WaterUnits = state.WaterUnits - step * waterRate
+                    WaterUnits = state.WaterUnits - step * waterRate,
+                    Crew = AdvanceCrew(step)
                 };
             }
             ProcessBoundary();
@@ -125,6 +140,49 @@ public sealed class SimulationCore
             }
         }
         return state.Second;
+    }
+
+    // Fixed-point morale: one point is 86400 units. Rate changes are commands,
+    // never dependent on render frames or how the player partitions time.
+    private CrewMember[] AdvanceCrew(long seconds)
+    {
+        return state.Crew.Select(member =>
+        {
+            long units = member.MoraleUnits;
+            if (state.Rations == RationPolicy.Normal)
+                units += Math.Min(seconds, MaxMorale - units);
+            else if (member.RationStressPerDay > 0)
+            {
+                long rate = member.RationStressPerDay;
+                units = seconds > units / rate ? 0 : units - seconds * rate;
+            }
+            return member with { MoraleUnits = units };
+        }).ToArray();
+    }
+
+    public void SetRations(RationPolicy policy)
+    {
+        if (!Enum.IsDefined(policy)) throw new ArgumentOutOfRangeException(nameof(policy));
+        if (state.Rations == policy) return;
+        state = state with { Rations = policy };
+        if (state.Blocked != ResourceShortage.None)
+            state = state with { Blocked = CurrentShortage() };
+        Record(HistoryKind.RationPolicyChanged, policy.ToString());
+    }
+
+    public SupplyForecast Forecast()
+    {
+        long foodSeconds = state.FoodUnits / FoodRate;
+        long waterSeconds = state.WaterUnits / WaterRate;
+        long? remaining = state.Voyage == null ? null : Math.Max(0, state.Voyage.ArrivalSecond - state.Second);
+        ResourceShortage limiting = foodSeconds == waterSeconds
+            ? ResourceShortage.Food | ResourceShortage.Water
+            : foodSeconds < waterSeconds ? ResourceShortage.Food : ResourceShortage.Water;
+        // Decimal avoids overflow in the signed projected inventory for long trips.
+        return new SupplyForecast(Math.Min(foodSeconds, waterSeconds), remaining,
+            remaining.HasValue ? (state.FoodUnits - (decimal)remaining.Value * FoodRate) / SecondsPerDay : null,
+            remaining.HasValue ? (state.WaterUnits - (decimal)remaining.Value * WaterRate) / SecondsPerDay : null,
+            limiting);
     }
 
     public void Resupply(long foodGrams, long waterGrams, long fuelGrams)
@@ -147,8 +205,8 @@ public sealed class SimulationCore
     private ResourceShortage CurrentShortage()
     {
         var result = ResourceShortage.None;
-        if (state.FoodUnits < foodRate) result |= ResourceShortage.Food;
-        if (state.WaterUnits < waterRate) result |= ResourceShortage.Water;
+        if (state.FoodUnits < FoodRate) result |= ResourceShortage.Food;
+        if (state.WaterUnits < WaterRate) result |= ResourceShortage.Water;
         return result;
     }
 
@@ -220,16 +278,19 @@ public sealed class SimulationCore
             s.WaterUnits < 0 || s.FuelGrams < 0 || s.Rates == null ||
             s.Rates.FoodGramsPerPersonDay <= 0 || s.Rates.WaterGramsPerPersonDay <= 0 ||
             s.Crew == null || s.Crew.Length == 0 || s.History == null ||
-            !Enum.IsDefined(s.Stage))
+            !Enum.IsDefined(s.Stage) || !Enum.IsDefined(s.Rations))
             throw new InvalidDataException("Invalid world state.");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in s.Crew)
             if (member == null || string.IsNullOrWhiteSpace(member.Id) ||
                 string.IsNullOrWhiteSpace(member.Name) || string.IsNullOrWhiteSpace(member.Role) ||
-                member.BirthSecond > s.Second || !ids.Add(member.Id))
+                member.BirthSecond > s.Second || member.MoraleUnits < 0 || member.MoraleUnits > MaxMorale ||
+                member.RationStressPerDay < 0 || member.RationStressPerDay > 100 || !ids.Add(member.Id))
                 throw new InvalidDataException("Invalid or duplicate crew identity.");
 
-        long f = checked(s.Rates.FoodGramsPerPersonDay * s.Crew.LongLength);
+        // Check the normal rate too, so switching policies cannot overflow.
+        _ = checked(s.Rates.FoodGramsPerPersonDay * s.Crew.LongLength);
+        long f = checked(EffectiveFoodPerPerson(s.Rates, s.Rations) * s.Crew.LongLength);
         long w = checked(s.Rates.WaterGramsPerPersonDay * s.Crew.LongLength);
         var shortage = (s.FoodUnits < f ? ResourceShortage.Food : ResourceShortage.None) |
             (s.WaterUnits < w ? ResourceShortage.Water : ResourceShortage.None);
