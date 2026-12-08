@@ -1157,4 +1157,74 @@ hostileScience.Campaign!.Settlements[0] = hostileScience.Campaign.Settlements[0]
 var rejectedScience = SimulationCore.Restore(hostileScience);
 Check(rejectedScience.TechnologyLicenseOffers().Length == 0, "political distrust blocks local technology offers");
 Reject<InvalidOperationException>(() => rejectedScience.LicenseTechnology(Technology.PrecisionFabrication, true), "political licensing restriction enforced");
+// Autonomous freight is funded, physically transported and exact-clock deterministic.
+SimulationCore FreightMarkets(bool fullDestination = false)
+{
+    var baseMarket = LivingMarkets().Snapshot();
+    var ports = baseMarket.Campaign!.Settlements.ToArray();
+    ports[0] = ports[0] with { Stock = ports[0].Stock with { Material = 12000000, Parts = 1000000 },
+        Industry = ports[0].Industry! with { ProductionPerDay = new CargoStock(10000, 20000, 0, 0, 0, 0) } };
+    ports[1] = ports[1] with { Industry = ports[1].Industry! with {
+        ProductionPerDay = new CargoStock(10000, 20000, 0, 0, 0, 0) } };
+    var result = SimulationCore.Restore(baseMarket with { Campaign = baseMarket.Campaign with { Settlements = ports } });
+    result.EnableFreight();
+    return result;
+}
+var freightMarket = FreightMarkets();
+var beforeFreight = freightMarket.Snapshot();
+freightMarket.AdvanceTo(Day);
+var bookedFreight = freightMarket.Snapshot();
+var freighter = bookedFreight.Campaign!.Freight!.Single();
+var shipment = freighter.Trip!;
+Check(freighter.OwnerPort == "earth" && freighter.Stage == FreightStage.Waiting && shipment.Destination == "mars", "station builds and books independent freight");
+Check(bookedFreight.Campaign.Settlements[0].Stock.Material == beforeFreight.Campaign!.Settlements[0].Stock.Material - SimulationCore.FreightBuildMaterialGrams &&
+    bookedFreight.Campaign.Settlements[0].Stock.Parts == beforeFreight.Campaign.Settlements[0].Stock.Parts - SimulationCore.FreightBuildPartsGrams, "construction consumes real material and parts");
+Check(shipment.Cargo == Cargo.Water && freighter.CargoGrams == 1999000, "deficit sizes actual cargo");
+Check(bookedFreight.Campaign.Settlements[0].Stock.Water + freighter.CargoGrams == beforeFreight.Campaign.Settlements[0].Stock.Water &&
+    bookedFreight.Campaign.Settlements[1].Stock.Water == beforeFreight.Campaign.Settlements[1].Stock.Water, "loaded cargo not yet credited at destination");
+Check(bookedFreight.Campaign.Settlements[0].Stock.Propellant + freighter.FuelGrams == beforeFreight.Campaign.Settlements[0].Stock.Propellant, "loaded fuel debited at source");
+Check(bookedFreight.Campaign.Settlements.Sum(p => p.Credits) == beforeFreight.Campaign.Settlements.Sum(p => p.Credits) &&
+    bookedFreight.Campaign.Credits == beforeFreight.Campaign.Credits, "freight purchase conserves station and player credits");
+Check(!freightMarket.DeliveryOffers().Any(o => o.PortId == "mars" && o.Cargo == Cargo.Water), "inbound freight suppresses duplicate new requests");
+freightMarket.AdvanceTo(shipment.DepartureSecond - 1);
+Check(freightMarket.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.Waiting, "wait for real launch window");
+freightMarket.AdvanceTo(shipment.DepartureSecond);
+Check(freightMarket.Snapshot().Campaign!.Freight!.Single().FuelGrams == shipment.ArrivalFuelGrams &&
+    freightMarket.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.InFlight, "exact departure burns reserved fuel");
+var freightClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(freightMarket))!);
+freightMarket.AdvanceTo(shipment.ArrivalSecond - 1);
+for (long t = shipment.DepartureSecond + 27 * Day + 139; t < shipment.ArrivalSecond - 1; t += 27 * Day + 139) freightClone.AdvanceTo(t);
+freightClone.AdvanceTo(shipment.ArrivalSecond - 1);
+Check(Canonical(freightMarket) == Canonical(freightClone), "in-flight freight partition and reload invariant");
+Check(freightMarket.Snapshot().Campaign!.Settlements[1].Stock.Water == 1000, "no teleportation before arrival");
+freightMarket.AdvanceTo(shipment.ArrivalSecond);
+var arrivedFreight = freightMarket.Snapshot();
+Check(arrivedFreight.Campaign!.Freight!.Single().Stage == FreightStage.Docked &&
+    arrivedFreight.Campaign.Freight.Single().CompletedTrips == 1 &&
+    arrivedFreight.Campaign.Freight.Single().FuelGrams == 0, "arrival burn and docking exact");
+Check(arrivedFreight.Campaign.Settlements[1].Stock.Water == 2000000, "physical shipment relieves deficit");
+Check(arrivedFreight.History.Count(h => h.Kind == HistoryKind.FreightDelivered) == 1 &&
+    arrivedFreight.History.Single(h => h.Kind == HistoryKind.FreightArrived).Second == shipment.ArrivalSecond, "delivery and arrival recorded once");
+var protectedContractMarket = FreightMarkets();
+protectedContractMarket.AcceptDelivery("mars", Cargo.Water);
+protectedContractMarket.AdvanceTo(Day);
+Check(protectedContractMarket.Snapshot().Campaign!.Freight!.All(v => v.Trip?.Cargo != Cargo.Water), "existing player contract not taken by freighter");
+var blockedUnloading = freightClone.Snapshot();
+blockedUnloading.Campaign!.Settlements[1] = blockedUnloading.Campaign.Settlements[1] with {
+    Stock = blockedUnloading.Campaign.Settlements[1].Stock with { Water = blockedUnloading.Campaign.Settlements[1].Industry!.Capacity.Water } };
+var waitingUnload = SimulationCore.Restore(blockedUnloading);
+waitingUnload.AdvanceTo(shipment.ArrivalSecond);
+Check(waitingUnload.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.Unloading &&
+    waitingUnload.Snapshot().Campaign!.Freight!.Single().CargoGrams == shipment.InitialGrams, "full warehouse retains cargo onboard");
+var roomMade = waitingUnload.Snapshot();
+roomMade.Campaign!.Settlements[1] = roomMade.Campaign.Settlements[1] with {
+    Stock = roomMade.Campaign.Settlements[1].Stock with { Water = roomMade.Campaign.Settlements[1].Industry!.Capacity.Water - shipment.InitialGrams } };
+var resumedUnload = SimulationCore.Restore(roomMade);
+resumedUnload.AdvanceTo((shipment.ArrivalSecond / Day + 1) * Day);
+Check(resumedUnload.Snapshot().Campaign!.Freight!.Single().CompletedTrips == 1 &&
+    resumedUnload.Snapshot().Campaign.Freight.Single().CargoGrams == 0, "unloading resumes when storage becomes available");
+var invalidFreight = freightClone.Snapshot();
+invalidFreight.Campaign!.Freight![0] = invalidFreight.Campaign.Freight[0] with { FuelGrams = 0 };
+Reject<InvalidDataException>(() => SimulationCore.Restore(invalidFreight), "corrupt in-flight fuel rejected");
+Check(freightClone.Snapshot().Campaign!.Freight![0].FuelGrams == shipment.ArrivalFuelGrams, "freight snapshot isolated");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
