@@ -208,5 +208,9 @@ public sealed partial class SimulationCore
                 throw new InvalidDataException("Invalid delivery contract.");
         }
         if (active.Count > 8) throw new InvalidDataException("Too many active contracts.");
+        foreach (var port in c.Settlements)
+            if (port.Credits + c.Contracts.Where(x => x.Status == ContractStatus.Accepted && x.PortId == port.Id)
+                .Sum(x => (decimal)x.RewardCredits) > long.MaxValue)
+                throw new InvalidDataException("Station treasury plus escrow exceeds supported range.");
     }
 }
