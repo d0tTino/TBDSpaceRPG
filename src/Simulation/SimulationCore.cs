@@ -1,0 +1,252 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+
+namespace SpaceRpg.Simulation;
+
+public enum VoyageStage { Idle, Waiting, InFlight, Arrived }
+[Flags]
+public enum ResourceShortage { None = 0, Food = 1, Water = 2 }
+public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted, Resupplied }
+
+public sealed record CrewMember(string Id, string Name, string Role, long BirthSecond);
+public sealed record ConsumptionRates(long FoodGramsPerPersonDay, long WaterGramsPerPersonDay);
+public sealed record VoyageSchedule(
+    string Destination, long StartSecond, long DepartureSecond, long ArrivalSecond,
+    long DepartureFuelGrams, long ArrivalFuelGrams);
+public sealed record HistoryEvent(long Sequence, long Second, HistoryKind Kind, string Detail);
+
+// Food and water are stored in gram-seconds (one gram = 86400 units).
+// This integer representation makes time acceleration independent of step size.
+public sealed record WorldState(
+    int SchemaVersion, long Second, long FoodUnits, long WaterUnits, long FuelGrams,
+    ConsumptionRates Rates, CrewMember[] Crew, VoyageSchedule? Voyage,
+    VoyageStage Stage, ResourceShortage Blocked, HistoryEvent[] History)
+{
+    public decimal FoodGrams => FoodUnits / 86400m;
+    public decimal WaterGrams => WaterUnits / 86400m;
+}
+
+public sealed class SimulationCore
+{
+    public const long SecondsPerDay = 86400;
+    private WorldState state;
+    private readonly List<HistoryEvent> history;
+    private readonly long foodRate, waterRate;
+
+    private SimulationCore(WorldState snapshot)
+    {
+        Validate(snapshot);
+        state = snapshot with { Crew = snapshot.Crew.ToArray(), History = Array.Empty<HistoryEvent>() };
+        history = new List<HistoryEvent>(snapshot.History);
+        foodRate = checked(state.Rates.FoodGramsPerPersonDay * state.Crew.LongLength);
+        waterRate = checked(state.Rates.WaterGramsPerPersonDay * state.Crew.LongLength);
+    }
+
+    public static SimulationCore Create(IEnumerable<CrewMember> crew, ConsumptionRates rates,
+        long foodGrams, long waterGrams, long fuelGrams)
+    {
+        ArgumentNullException.ThrowIfNull(crew);
+        return Restore(new WorldState(1, 0, ToUnits(foodGrams), ToUnits(waterGrams),
+            fuelGrams, rates, crew.ToArray(), null, VoyageStage.Idle,
+            ResourceShortage.None, Array.Empty<HistoryEvent>()));
+    }
+
+    public static SimulationCore Restore(WorldState snapshot) => new(snapshot);
+    public WorldState Snapshot() => state with { Crew = state.Crew.ToArray(), History = history.ToArray() };
+
+    private static long ToUnits(long grams)
+    {
+        if (grams < 0) throw new ArgumentOutOfRangeException(nameof(grams));
+        return checked(grams * SecondsPerDay);
+    }
+
+    public void ScheduleVoyage(string destination, long waitSeconds, long flightSeconds,
+        long departureFuelGrams, long arrivalFuelGrams)
+    {
+        if (state.Stage is VoyageStage.Waiting or VoyageStage.InFlight)
+            throw new InvalidOperationException("A voyage is already active.");
+        if (state.Blocked != ResourceShortage.None)
+            throw new InvalidOperationException("Resolve the supply shortage first.");
+        if (string.IsNullOrWhiteSpace(destination) || waitSeconds < 0 || flightSeconds <= 0 ||
+            departureFuelGrams < 0 || arrivalFuelGrams < 0)
+            throw new ArgumentException("Invalid voyage parameters.");
+        if (checked(departureFuelGrams + arrivalFuelGrams) > state.FuelGrams)
+            throw new InvalidOperationException("Insufficient propellant for both burns.");
+
+        long departure = checked(state.Second + waitSeconds);
+        long arrival = checked(departure + flightSeconds);
+        var voyage = new VoyageSchedule(destination, state.Second, departure, arrival,
+            departureFuelGrams, arrivalFuelGrams);
+        state = state with { Voyage = voyage, Stage = VoyageStage.Waiting };
+        Record(HistoryKind.VoyageScheduled, destination);
+        ProcessBoundary();
+    }
+
+    // Advances to the earliest requested time, burn boundary or resource shortage.
+    // No resource ever becomes negative; a shortage stops the clock until resupply.
+    public long AdvanceTo(long targetSecond)
+    {
+        if (targetSecond < state.Second) throw new ArgumentOutOfRangeException(nameof(targetSecond));
+        while (state.Second < targetSecond)
+        {
+            if (state.Blocked != ResourceShortage.None) break;
+            long boundary = state.Stage switch
+            {
+                VoyageStage.Waiting => state.Voyage!.DepartureSecond,
+                VoyageStage.InFlight => state.Voyage!.ArrivalSecond,
+                _ => targetSecond
+            };
+            long wanted = Math.Min(targetSecond, boundary) - state.Second;
+            long available = Math.Min(state.FoodUnits / foodRate, state.WaterUnits / waterRate);
+            long step = Math.Min(wanted, available);
+            if (step > 0)
+            {
+                state = state with
+                {
+                    Second = state.Second + step,
+                    FoodUnits = state.FoodUnits - step * foodRate,
+                    WaterUnits = state.WaterUnits - step * waterRate
+                };
+            }
+            ProcessBoundary();
+            if (state.Second < targetSecond && step < wanted)
+            {
+                var shortage = CurrentShortage();
+                state = state with { Blocked = shortage };
+                Record(HistoryKind.SuppliesExhausted, shortage.ToString());
+                break;
+            }
+        }
+        return state.Second;
+    }
+
+    public void Resupply(long foodGrams, long waterGrams, long fuelGrams)
+    {
+        if (foodGrams < 0 || waterGrams < 0 || fuelGrams < 0 ||
+            (foodGrams == 0 && waterGrams == 0 && fuelGrams == 0))
+            throw new ArgumentException("Supply quantities must be nonnegative and nonempty.");
+        // This is a command, not automatic access to stores. The game adapter must
+        // authorize transfers from an actual inventory before invoking it.
+        long food = checked(state.FoodUnits + ToUnits(foodGrams));
+        long water = checked(state.WaterUnits + ToUnits(waterGrams));
+        long fuel = checked(state.FuelGrams + fuelGrams);
+        state = state with { FoodUnits = food, WaterUnits = water, FuelGrams = fuel };
+        if (state.Blocked != ResourceShortage.None)
+            state = state with { Blocked = CurrentShortage() };
+        Record(HistoryKind.Resupplied, FormattableString.Invariant(
+            $"food={foodGrams};water={waterGrams};fuel={fuelGrams}"));
+    }
+
+    private ResourceShortage CurrentShortage()
+    {
+        var result = ResourceShortage.None;
+        if (state.FoodUnits < foodRate) result |= ResourceShortage.Food;
+        if (state.WaterUnits < waterRate) result |= ResourceShortage.Water;
+        return result;
+    }
+
+    private void ProcessBoundary()
+    {
+        var voyage = state.Voyage;
+        if (voyage == null) return;
+        if (state.Stage == VoyageStage.Waiting && state.Second == voyage.DepartureSecond)
+        {
+            state = state with { FuelGrams = state.FuelGrams - voyage.DepartureFuelGrams,
+                Stage = VoyageStage.InFlight };
+            Record(HistoryKind.Departed, voyage.Destination);
+        }
+        if (state.Stage == VoyageStage.InFlight && state.Second == voyage.ArrivalSecond)
+        {
+            state = state with { FuelGrams = state.FuelGrams - voyage.ArrivalFuelGrams,
+                Stage = VoyageStage.Arrived };
+            Record(HistoryKind.Arrived, voyage.Destination);
+        }
+    }
+
+    private void Record(HistoryKind kind, string detail) =>
+        history.Add(new HistoryEvent(history.Count + 1L, state.Second, kind, detail));
+
+    public void Save(string path)
+    {
+        string full = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        string temporary = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, Snapshot());
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, full, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    public static SimulationCore Load(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Restore(JsonSerializer.Deserialize<WorldState>(stream)
+            ?? throw new InvalidDataException("Missing simulation state."));
+    }
+
+    private static void Validate(WorldState s)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        if (s.SchemaVersion != 1 || s.Second < 0 || s.FoodUnits < 0 ||
+            s.WaterUnits < 0 || s.FuelGrams < 0 || s.Rates == null ||
+            s.Rates.FoodGramsPerPersonDay <= 0 || s.Rates.WaterGramsPerPersonDay <= 0 ||
+            s.Crew == null || s.Crew.Length == 0 || s.History == null ||
+            !Enum.IsDefined(s.Stage))
+            throw new InvalidDataException("Invalid world state.");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var member in s.Crew)
+            if (member == null || string.IsNullOrWhiteSpace(member.Id) ||
+                string.IsNullOrWhiteSpace(member.Name) || string.IsNullOrWhiteSpace(member.Role) ||
+                member.BirthSecond > s.Second || !ids.Add(member.Id))
+                throw new InvalidDataException("Invalid or duplicate crew identity.");
+
+        long f = checked(s.Rates.FoodGramsPerPersonDay * s.Crew.LongLength);
+        long w = checked(s.Rates.WaterGramsPerPersonDay * s.Crew.LongLength);
+        var shortage = (s.FoodUnits < f ? ResourceShortage.Food : ResourceShortage.None) |
+            (s.WaterUnits < w ? ResourceShortage.Water : ResourceShortage.None);
+        if (s.Blocked != ResourceShortage.None && s.Blocked != shortage)
+            throw new InvalidDataException("Invalid shortage state.");
+
+        var v = s.Voyage;
+        if ((v == null) != (s.Stage == VoyageStage.Idle))
+            throw new InvalidDataException("Inconsistent voyage state.");
+        if (v != null)
+        {
+            if (string.IsNullOrWhiteSpace(v.Destination) || v.StartSecond < 0 ||
+                v.StartSecond > s.Second || v.DepartureSecond < v.StartSecond ||
+                v.ArrivalSecond <= v.DepartureSecond || v.DepartureFuelGrams < 0 ||
+                v.ArrivalFuelGrams < 0)
+                throw new InvalidDataException("Invalid voyage schedule.");
+            VoyageStage expected = s.Second < v.DepartureSecond ? VoyageStage.Waiting :
+                s.Second < v.ArrivalSecond ? VoyageStage.InFlight : VoyageStage.Arrived;
+            long remainingFuel = expected == VoyageStage.Waiting
+                ? checked(v.DepartureFuelGrams + v.ArrivalFuelGrams)
+                : expected == VoyageStage.InFlight ? v.ArrivalFuelGrams : 0;
+            if (s.Stage != expected || s.FuelGrams < remainingFuel)
+                throw new InvalidDataException("Inconsistent voyage clock or burn budget.");
+        }
+
+        long previous = -1;
+        for (int i = 0; i < s.History.Length; i++)
+        {
+            var e = s.History[i];
+            if (e == null || e.Sequence != i + 1L || e.Second < 0 ||
+                e.Second < previous || e.Second > s.Second || !Enum.IsDefined(e.Kind) ||
+                e.Detail == null)
+                throw new InvalidDataException("Invalid history sequence.");
+            previous = e.Second;
+        }
+    }
+}
