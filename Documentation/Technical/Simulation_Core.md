@@ -54,7 +54,7 @@ for a second time system.
 4. Extend the maintenance-specific autonomy model into general work assignments,
    long-term individual goals, health, and personal history.
    Extend the tested habitat life cycles into a unified campaign, housing,
-   family decisions, production and a more realistic demographic model.
+   family decisions, a more realistic demographic model and expanded production chains.
 5. Add a constrained AI Director adapter. Provide verified world facts and
    typed event IDs, allow narrative proposals, and validate mechanical effects
    through the simulation command interface. Offline deterministic templates
@@ -171,3 +171,53 @@ scenario age, childhood nutrition is not specialized, housing is represented
 by capacity, and the habitat starts with large finite stores rather than
 a closed-loop production economy. This scene is not a real long-duration
 orbital mission or a unified campaign save. No graphical playtest yet.
+
+## Habitat economy and infrastructure
+
+The optional economy requires life cycles and maintenance. The separate
+HabitatEconomyLab scene starts four adults with finite food, water, bulk food
+precursors, construction/workshop material and repair parts. Power allocation
+reserves essential loads first, then honors WaterFirst, FoodFirst or
+ManufacturingFirst. Module throughput scales with allocated power; one
+available adult provides half the shared food/workshop operator capacity,
+two provide full capacity. The most recent maintenance assignment reserves
+its crew from the operator pool. This is an aggregate labor model, not an
+independent job scheduler, and the recycler is automatic.
+
+Food production converts stored precursors one-for-one into food as an
+abstract material balance. Water reclamation recovers a fraction of gross
+water demand, scaled by recycler condition and available power. Unrecovered
+water is lost. The workshop converts finite material into repair parts.
+Maintenance consumes one gram of parts per funded repair point, limited
+by actual wear and missing condition. When output storage is full, conversion
+is curtailed rather than consuming input and discarding output. Power
+allocation is a fixed interval reservation, even when a tank is full or input
+is exhausted. The energy ledger therefore tracks allocated watt-seconds,
+not detailed measured appliance consumption.
+
+The integrator advances using exact integer gram-second stocks and decimal
+intermediate arithmetic. Food runway is limited by both the combined
+precursor/food reserve and the conversion rate. Current-rate forecasts do
+not predict future staffing, population or degradation. Supply shortages
+pause advancement; changing power policy, releasing an operator or stocking
+external precursors can resolve a shortage. Construction uses the same finite
+material reserve as the workshop. Solar, hydroponics, recycler, workshop,
+storage and housing upgrades have fixed provisional costs and capacity changes.
+Housing increases the existing demographic capacity rather than introducing
+a competing population authority. External stocking and resupply are explicit
+scenario commands, not automatic replenishment.
+
+This is a **partially regenerative finite-stock economy**, not a physically
+closed ecological system. It does not model crop biology, carbon/nutrient
+cycles, oxygen, heat, batteries, sunlight variation, actual manufacturing
+recipes, construction duration, child-specific needs or consequences of
+unserved essential electrical loads. Power availability and construction
+rates are game abstractions. The original voyage and crew-history scenarios
+remain unchanged unless economy rules are enabled.
+
+The regression tests include ten years of operation, storage caps, conservation,
+power priorities, recovery from shortages, housing and birth demand, parts
+funding, invalid snapshots, and time-partition/save-load equivalence. The
+production Godot economy smoke tests two years, construction, birth and
+save/resume. Open res://Scenes/HabitatEconomyLab.tscn, or use its link in
+the crew history console. Each laboratory has a separate save.
