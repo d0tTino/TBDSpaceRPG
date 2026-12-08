@@ -98,6 +98,7 @@ public sealed partial class SimulationCore
                 var r = relations[index];
                 var a = ports.Single(p => p.Id == r.FirstPortId);
                 var b = ports.Single(p => p.Id == r.SecondPortId);
+                if (a.Industry!.Population == 0 || b.Industry!.Population == 0) continue;
                 bool aPressure = EssentialPressure(a), bPressure = EssentialPressure(b);
                 int delta = !aPressure && !bPressure ? 2 : aPressure != bPressure ? -3 : -1;
                 int standing = Math.Clamp(r.Standing + delta, -100, 100);
