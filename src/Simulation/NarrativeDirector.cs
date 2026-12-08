@@ -12,8 +12,9 @@ public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, Delegate
 public sealed record DirectorFact(string Id, string Text);
 public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null,
     string? Preview = null);
-public sealed record DirectorEncounter(string Id, int Priority, string Title, string Summary, string[] EvidenceIds, DirectorChoice[] Choices);
-public sealed record DirectorBrief(string Revision, long Second, DirectorFact[] Facts, DirectorEncounter[] Encounters);
+public sealed record DirectorEncounter(string Id, int Priority, string Title, string Summary, string[] EvidenceIds, DirectorChoice[] Choices, string[]? RelatedArcIds = null);
+public sealed record DirectorArcReference(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status, string Title, string Summary);
+public sealed record DirectorBrief(string Revision, long Second, DirectorFact[] Facts, DirectorEncounter[] Encounters, DirectorArcReference[]? ArcReferences = null);
 public sealed record DirectorPresentation(string Revision, string[] RankedIds);
 
 public sealed partial class SimulationCore
@@ -192,8 +193,35 @@ public sealed partial class SimulationCore
                 "A recorded historical event. Its consequences remain in the campaign record.",
                 new[] { proof });
         }
-        return new DirectorBrief(DirectorRevision(s), s.Second, facts.ToArray(), encounters
-            .OrderByDescending(e => e.Priority).ThenBy(e => e.Id, StringComparer.Ordinal).ToArray());
+        var arcs = GetNarrativeArcs();
+        var arcById = arcs.ToDictionary(a => a.Id, StringComparer.Ordinal);
+        // Match only structured subjects or exact persistent IDs, never text.
+        string[] Related(DirectorEncounter e)
+        {
+            if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
+                return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("contract:", StringComparison.Ordinal))
+            {
+                string id = ContractArcId(e.Id["contract:".Length..]);
+                return arcById.ContainsKey(id) ? new[] { id } : Array.Empty<string>();
+            }
+            if (e.Id.StartsWith("civic:", StringComparison.Ordinal))
+            {
+                string port = e.Id["civic:".Length..];
+                return arcs.Where(a => a.Kind == NarrativeArcKind.CivicCrisis && a.Status == NarrativeArcStatus.Developing &&
+                    a.Milestones.Any(m => m.Sequence is long seq && s.History[(int)seq - 1].Subjects?.PortId == port))
+                    .Select(a => a.Id).ToArray();
+            }
+            if (e.Id.StartsWith("history:", StringComparison.Ordinal) &&
+                long.TryParse(e.Id["history:".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out long sequence))
+                return arcs.Where(a => a.Milestones.Any(m => m.Sequence == sequence)).Select(a => a.Id).ToArray();
+            return Array.Empty<string>();
+        }
+        var ordered = encounters.OrderByDescending(e => e.Priority).ThenBy(e => e.Id, StringComparer.Ordinal)
+            .Select(e => e with { RelatedArcIds = Related(e) }).ToArray();
+        var references = ordered.SelectMany(e => e.RelatedArcIds!).Distinct(StringComparer.Ordinal)
+            .Select(id => arcById[id]).Select(a => new DirectorArcReference(a.Id, a.Kind, a.Status, a.Title, a.Summary)).ToArray();
+        return new DirectorBrief(DirectorRevision(s), s.Second, facts.ToArray(), ordered, references);
     }
 
     public string ExportDirectorBrief() => JsonSerializer.Serialize(GetDirectorBrief(), new JsonSerializerOptions
