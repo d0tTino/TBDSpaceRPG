@@ -1255,4 +1255,71 @@ int freightEventIndex = Array.FindIndex(forgedFreightHistory.History, e => e.Kin
 forgedFreightHistory.History[freightEventIndex] = forgedFreightHistory.History[freightEventIndex] with {
     Subjects = new HistorySubjects(FreightId: "fake-vessel") };
 Reject<InvalidDataException>(() => SimulationCore.Restore(forgedFreightHistory), "unknown vessel history identity rejected");
+// Commercial carriers use their own capital and recognize revenue only on delivery.
+SimulationCore CompanyMarkets(long capital = 100000, bool profitable = true)
+{
+    var s = FreightMarkets().Snapshot();
+    var p = s.Campaign!.Settlements[1];
+    s.Campaign.Settlements[1] = p with { Industry = p.Industry! with {
+        BasePrices = p.Industry.BasePrices with { Water = profitable ? 10 : 1 } } };
+    if (!profitable)
+    {
+        var source = s.Campaign.Settlements[0];
+        s.Campaign.Settlements[0] = source with { Industry = source.Industry! with {
+            BasePrices = source.Industry.BasePrices with { Propellant = 100 } } };
+    }
+    var result = SimulationCore.Restore(s);
+    result.EnableEnterprises(capital);
+    return result;
+}
+decimal AllMoney(WorldState s) => s.Campaign!.Credits +
+    s.Campaign.Settlements.Sum(p => (decimal)p.Credits) +
+    (s.Campaign.Enterprises ?? Array.Empty<FreightEnterprise>()).Sum(f => (decimal)f.Credits) +
+    (s.Campaign.Contracts ?? Array.Empty<DeliveryContract>()).Where(c => c.Status == ContractStatus.Accepted).Sum(c => (decimal)c.RewardCredits) +
+    (s.Campaign.Enterprises == null ? 0 : (s.Campaign.Freight ?? Array.Empty<FreightVessel>()).Where(v => v.Trip != null).Sum(v => (decimal)v.Trip!.PaidCredits));
+var companyMarket = CompanyMarkets();
+var companyStart = companyMarket.Snapshot();
+Check(companyStart.Campaign!.Enterprises!.Length == 2 && companyStart.Campaign.Settlements.All(p => p.Credits == 900000), "founding capital debited from public treasuries");
+var totalMoney = AllMoney(companyStart);
+companyMarket.AdvanceTo(Day);
+var commercialBooking = companyMarket.Snapshot();
+var commercialVessel = commercialBooking.Campaign!.Freight!.Single();
+var commercialTrip = commercialVessel.Trip!;
+var earthFirm = commercialBooking.Campaign.Enterprises!.Single(f => f.HomePort == "earth");
+Check(earthFirm.Construction > 0 && earthFirm.Procurement == commercialTrip.CompanyCost && earthFirm.Revenue == 0, "company pays real construction and procurement before revenue");
+Check(earthFirm.Credits == earthFirm.CapitalCredits - earthFirm.Construction - earthFirm.Procurement, "company balance reconciles");
+Check(commercialTrip.PaidCredits > commercialTrip.CompanyCost && commercialBooking.Campaign.Settlements[1].Credits == 900000 - commercialTrip.PaidCredits, "profitable buyer-funded escrow");
+Check(AllMoney(commercialBooking) == totalMoney, "all treasuries and in-transit escrow conserve credits");
+companyMarket.AdvanceTo(commercialTrip.DepartureSecond);
+var commercialClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(companyMarket))!);
+companyMarket.AdvanceTo(commercialTrip.ArrivalSecond);
+for (long t = commercialTrip.DepartureSecond + 19 * Day + 17; t < commercialTrip.ArrivalSecond; t += 19 * Day + 17)
+    commercialClone.AdvanceTo(t);
+commercialClone.AdvanceTo(commercialTrip.ArrivalSecond);
+Check(Canonical(companyMarket) == Canonical(commercialClone), "commercial dispatch partition and save invariant");
+var commercialArrival = companyMarket.Snapshot();
+var earnedFirm = commercialArrival.Campaign!.Enterprises!.Single(f => f.HomePort == "earth");
+Check(earnedFirm.Revenue == commercialTrip.PaidCredits && earnedFirm.Credits == earthFirm.Credits + commercialTrip.PaidCredits, "escrow released only after complete unloading");
+Check(AllMoney(commercialArrival) == totalMoney, "arrival releases escrow without creating credits");
+companyMarket.AdvanceTo((commercialTrip.ArrivalSecond / Day + 1) * Day);
+Check(companyMarket.Snapshot().Campaign!.Freight!.Count(v => v.OwnerPort == "earth") == 2, "retained profit and available capital finance second hull");
+Check(AllMoney(companyMarket.Snapshot()) == totalMoney, "fleet expansion conserves credits");
+var lossMarket = CompanyMarkets(profitable: false);
+lossMarket.AdvanceTo(Day);
+Check(lossMarket.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.Docked, "negative margin rejected");
+long exactConstruction = (long)earthFirm.Construction;
+var distressedCompany = CompanyMarkets(exactConstruction);
+distressedCompany.AdvanceTo(Day);
+Check(distressedCompany.Snapshot().Campaign!.Enterprises!.Single(f => f.HomePort == "earth").Credits == 0 &&
+    distressedCompany.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.Docked, "construction can exhaust working capital");
+distressedCompany.AdvanceTo(30 * Day);
+var liquidation = distressedCompany.Snapshot();
+Check(liquidation.Campaign!.Freight!.Single().Stage == FreightStage.Retired &&
+    liquidation.Campaign.Enterprises!.Single(f => f.HomePort == "earth").LiquidationProceeds > 0, "unfunded berth obligation triggers funded liquidation");
+Check(AllMoney(liquidation) == totalMoney, "liquidation conserves credits");
+Check(liquidation.Campaign.Settlements[0].Stock.Material == 9500000 && liquidation.Campaign.Settlements[0].Stock.Parts == 750000, "salvage restores only part of original build stock");
+Check(distressedCompany.GetNarrativeArcs().Single(a => a.Id == "fleet:freight-earth").Status == NarrativeArcStatus.Completed, "liquidated hull retains completed history");
+var corruptFirm = commercialArrival with { Campaign = commercialArrival.Campaign! with {
+    Enterprises = commercialArrival.Campaign.Enterprises!.Select(f => f with { Credits = f.Credits + 1 }).ToArray() } };
+Reject<InvalidDataException>(() => SimulationCore.Restore(corruptFirm), "unreconciled company balance rejected");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
