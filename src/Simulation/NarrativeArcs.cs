@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+namespace SpaceRpg.Simulation;
+
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis }
+public enum NarrativeArcStatus { Developing, Completed, Failed }
+public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
+public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
+    string Title, string Summary, ArcMilestone[] Milestones, string[] RelatedArcIds);
+
+public sealed partial class SimulationCore
+{
+    // These references are optional for compatibility with pre-arc saves.
+    // Never parse display prose to infer entity identity.
+    private static void ValidateHistorySubjects(WorldState s, HistoryEvent e)
+    {
+        if (e.Subjects is not { } x) return;
+        bool Crew(string? id) => id != null && s.Crew.Any(c => c.Id == id);
+        bool Port(string? id) => id != null && s.Campaign?.Settlements.Any(p => p.Id == id) == true;
+        bool Contract(string? id) => id != null && s.Campaign?.Contracts?.Any(c =>
+            c.Id == id && c.PortId == x.PortId) == true;
+        bool crewOnly = x.PortId == null && x.ContractId == null;
+        bool portOnly = x.CrewId == null && x.OtherCrewId == null;
+        bool valid = e.Kind switch
+        {
+            HistoryKind.CrewBorn or HistoryKind.CrewMatured or HistoryKind.CrewRetired or HistoryKind.CrewDied =>
+                crewOnly && Crew(x.CrewId) && x.OtherCrewId == null,
+            HistoryKind.MentorAssigned => crewOnly && Crew(x.CrewId) && Crew(x.OtherCrewId) && x.CrewId != x.OtherCrewId,
+            HistoryKind.EngineeringSuccession => crewOnly && (x.CrewId == null || Crew(x.CrewId)) &&
+                (x.OtherCrewId == null || Crew(x.OtherCrewId)) && x.CrewId != x.OtherCrewId,
+            HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
+                HistoryKind.SettlementShortage or HistoryKind.SettlementRecovery or HistoryKind.CargoTraded =>
+                portOnly && Port(x.PortId) && x.ContractId == null,
+            HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired =>
+                portOnly && Port(x.PortId) && Contract(x.ContractId),
+            _ => false
+        };
+        if (!valid) throw new InvalidDataException("Invalid structured history subjects.");
+    }
+
+    private static string CrewArcId(string id) => "life:" + id;
+    private static string ContractArcId(string id) => "delivery:" + id;
+    private static string CivicArcId(long sequence) => "civic-crisis:" + sequence.ToString(CultureInfo.InvariantCulture);
+    private static ArcMilestone EventMilestone(HistoryEvent e) => new(
+        "history:" + e.Sequence.ToString(CultureInfo.InvariantCulture), e.Second, e.Sequence, e.Detail);
+
+    // A deterministic projection of immutable historical facts and authoritative
+    // persistent identities. No independently mutable story state.
+    public NarrativeArc[] GetNarrativeArcs()
+    {
+        var s = Snapshot();
+        var arcs = new List<NarrativeArc>();
+        var tagged = s.History.Where(e => e.Subjects != null).ToArray();
+        if (s.LifeCycles != null)
+        {
+            foreach (var person in s.Crew.OrderBy(c => c.Id, StringComparer.Ordinal))
+            {
+                var events = tagged.Where(e => e.Subjects!.CrewId == person.Id ||
+                    e.Subjects.OtherCrewId == person.Id).ToArray();
+                var links = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string? id in new[] { person.ParentOneId, person.ParentTwoId, person.MentorId })
+                    if (id != null && id != person.Id) links.Add(CrewArcId(id));
+                foreach (var other in s.Crew.Where(c => c.ParentOneId == person.Id || c.ParentTwoId == person.Id || c.MentorId == person.Id))
+                    if (other.Id != person.Id) links.Add(CrewArcId(other.Id));
+                foreach (var e in events)
+                    foreach (string? id in new[] { e.Subjects!.CrewId, e.Subjects.OtherCrewId })
+                        if (id != null && id != person.Id) links.Add(CrewArcId(id));
+                string summary = FormattableString.Invariant(
+                    $"{person.Name} | Generation {person.Generation + 1} | {person.LifeStage} | Age {person.AgeYearsAt(s.Second)} | Engineering {person.EngineeringSkill}/100.");
+                if (person.MentorId != null)
+                    summary += $" Recorded mentor: {s.Crew.Single(c => c.Id == person.MentorId).Name}; {person.MentoredDays} mentored days in total.";
+                if (s.LifeCycles.ChiefEngineerId == person.Id) summary += " Current chief engineer.";
+                var milestones = events.Select(EventMilestone).ToList();
+                // A saved birth timestamp is evidence even without a tagged event.
+                if (!events.Any(e => e.Kind == HistoryKind.CrewBorn && e.Subjects!.CrewId == person.Id))
+                    milestones.Insert(0, new ArcMilestone("birth:" + person.Id, person.BirthSecond, null,
+                        "Birth timestamp from resident record."));
+                if (person.DeathSecond is long death && !events.Any(e => e.Kind == HistoryKind.CrewDied && e.Subjects!.CrewId == person.Id))
+                    milestones.Add(new ArcMilestone("death:" + person.Id, death, null, "Death timestamp from resident record."));
+                arcs.Add(new NarrativeArc(CrewArcId(person.Id), NarrativeArcKind.CrewLife,
+                    person.IsAlive ? NarrativeArcStatus.Developing : NarrativeArcStatus.Completed,
+                    "Life of " + person.Name, summary, milestones.ToArray(),
+                    links.OrderBy(id => id, StringComparer.Ordinal).ToArray()));
+            }
+        }
+        if (s.Campaign is { } campaign)
+        {
+            var contracts = campaign.Contracts ?? Array.Empty<DeliveryContract>();
+            var episodes = new List<(HistoryEvent Start, HistoryEvent? End)>();
+            foreach (var port in campaign.Settlements)
+            {
+                HistoryEvent? open = null;
+                foreach (var e in tagged.Where(e => e.Subjects!.PortId == port.Id &&
+                    e.Kind is HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered))
+                {
+                    if (e.Kind == HistoryKind.ConfidenceCrisis && open == null) open = e;
+                    else if (e.Kind == HistoryKind.ConfidenceRecovered && open != null)
+                    {
+                        episodes.Add((open, e));
+                        open = null;
+                    }
+                }
+                if (open != null) episodes.Add((open, null));
+            }
+            // Match delivery events by exact port, contract and sequence window.
+            // Temporal overlap is not a claim that one delivery caused recovery.
+            bool During(HistoryEvent e, (HistoryEvent Start, HistoryEvent? End) episode) =>
+                e.Subjects!.PortId == episode.Start.Subjects!.PortId &&
+                e.Sequence >= episode.Start.Sequence &&
+                (episode.End == null || e.Sequence <= episode.End.Sequence);
+            var deliveries = tagged.Where(e => e.Kind == HistoryKind.ContractDelivered).ToArray();
+            foreach (var c in contracts.OrderBy(c => c.Id, StringComparer.Ordinal))
+            {
+                var port = campaign.Settlements.Single(p => p.Id == c.PortId);
+                var events = tagged.Where(e => e.Subjects!.ContractId == c.Id).ToArray();
+                var milestones = events.Select(EventMilestone).ToList();
+                if (!events.Any(e => e.Kind == HistoryKind.ContractAccepted))
+                    milestones.Insert(0, new ArcMilestone("accepted:" + c.Id, c.AcceptedSecond, null, "Acceptance timestamp from contract record."));
+                if (c.ResolvedSecond is long resolved && !events.Any(e => e.Kind is HistoryKind.ContractDelivered or HistoryKind.ContractExpired))
+                    milestones.Add(new ArcMilestone("resolved:" + c.Id, resolved, null, "Resolution from contract record: " + c.Status));
+                var related = episodes.Where(ep => deliveries.Any(e => e.Subjects!.ContractId == c.Id && During(e, ep)))
+                    .Select(ep => CivicArcId(ep.Start.Sequence)).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+                arcs.Add(new NarrativeArc(ContractArcId(c.Id), NarrativeArcKind.Delivery,
+                    c.Status == ContractStatus.Accepted ? NarrativeArcStatus.Developing :
+                    c.Status == ContractStatus.Delivered ? NarrativeArcStatus.Completed : NarrativeArcStatus.Failed,
+                    $"A commitment to {port.Name}", FormattableString.Invariant(
+                        $"{c.Kilograms} kg {c.Cargo}; {c.RewardCredits} credits; {c.Status}; deadline day {c.DeadlineSecond / SecondsPerDay}."),
+                    milestones.ToArray(), related));
+            }
+            foreach (var ep in episodes)
+            {
+                var port = campaign.Settlements.Single(p => p.Id == ep.Start.Subjects!.PortId);
+                var events = tagged.Where(e => During(e, ep) &&
+                    e.Kind is HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
+                    HistoryKind.SettlementPolicyChanged or HistoryKind.SettlementShortage or HistoryKind.SettlementRecovery or
+                    HistoryKind.ContractDelivered).ToArray();
+                var related = events.Where(e => e.Kind == HistoryKind.ContractDelivered)
+                    .Select(e => ContractArcId(e.Subjects!.ContractId!)).Distinct(StringComparer.Ordinal)
+                    .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+                arcs.Add(new NarrativeArc(CivicArcId(ep.Start.Sequence), NarrativeArcKind.CivicCrisis,
+                    ep.End == null ? NarrativeArcStatus.Developing : NarrativeArcStatus.Completed,
+                    $"Confidence crisis at {port.Name}",
+                    (ep.End == null ? "Recorded crisis has no tagged recovery yet." : "Recorded crisis ended with a confidence recovery.") +
+                    (related.Length == 0 ? "" : " Contract deliveries occurred during this episode; overlap does not establish causation."),
+                    events.Select(EventMilestone).ToArray(), related));
+            }
+        }
+        return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
+    }
+
+    public string ExportNarrativeArcs() => System.Text.Json.JsonSerializer.Serialize(GetNarrativeArcs(),
+        new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+}
