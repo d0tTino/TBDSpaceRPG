@@ -115,15 +115,30 @@ public sealed partial class SimulationCore
         };
     }
 
+    private long WorkshopMaterialAvailable(EconomyFlow flow)
+    {
+        long stock = state.Economy!.MaterialUnits;
+        if (state.Research is not { ActiveProject: Technology tech } r) return stock;
+        var spec = ResearchSpecification(tech);
+        if (flow.ResearchWatts < spec.Watts) return stock;
+        long remaining = spec.RequiredDays * SecondsPerDay - r.Knowledge.Single(x => x.Technology == tech).ResearchSeconds;
+        return Math.Max(0, stock - remaining * spec.MaterialGramsPerDay);
+    }
+
     private void ResolveResearch()
     {
-        if (state.Research is not { ActiveProject: Technology tech } r) return;
-        var record = r.Knowledge.Single(x => x.Technology == tech);
-        if (record.ResearchSeconds < ResearchSpecification(tech).RequiredDays * SecondsPerDay) return;
-        state = state with { Research = r with { ActiveProject = null, ResearcherId = null,
-            Knowledge = r.Knowledge.Select(x => x.Technology == tech
+        if (state.Research is not { } r) return;
+        var complete = r.Knowledge.Where(x => x.DiscoveredSecond == null &&
+            x.ResearchSeconds == ResearchSpecification(x.Technology).RequiredDays * SecondsPerDay).ToArray();
+        if (complete.Length == 0) return;
+        var finished = complete.Select(x => x.Technology).ToHashSet();
+        bool release = r.ActiveProject is Technology active && finished.Contains(active);
+        state = state with { Research = r with { ActiveProject = release ? null : r.ActiveProject,
+            ResearcherId = release ? null : r.ResearcherId,
+            Knowledge = r.Knowledge.Select(x => finished.Contains(x.Technology)
                 ? x with { DiscoveredSecond = state.Second } : x).ToArray() } };
-        Record(HistoryKind.TechnologyDiscovered, $"{tech}: validated knowledge archived.");
+        foreach (var tech in complete)
+            Record(HistoryKind.TechnologyDiscovered, $"{tech.Technology}: validated knowledge archived.");
     }
 
     public void InstallTechnology(Technology technology)
