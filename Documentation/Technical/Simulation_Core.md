@@ -366,6 +366,9 @@ unrecorded events or promises about future conditions.
 
 The brief is read-only. Each choice refers to a predefined simulation
 capability and is dry-run on a snapshot to verify current eligibility.
+The same trial computes immediate cargo, credits, escrow, current-rate
+supply runway and shortage changes for a preview. These are consequences
+of the actual command, not forecasts of future world events.
 ExecuteDirectorChoice accepts only the revision, encounter ID and choice ID,
 regenerates the brief, validates that the choice is still available, invokes
 the existing command and records a DirectorDecision event. The revision
