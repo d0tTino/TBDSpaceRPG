@@ -401,3 +401,53 @@ campaign is still a management console rather than a fully graphical
 roleplaying experience. Tests exercise evidence resolution, read-only
 briefing, stale/forged choices, real escrow and policy decisions, export and
 import validation, and the Godot round trip through Director actions.
+
+## Persistent narrative arcs
+
+The narrative archive is a deterministic read-only projection of the saved
+world, not a separate mutable quest database. New significant history
+records include optional structured subjects: crew identity, other crew
+identity, settlement identity and contract identity. These references are
+validated when restoring a save, including contract destination and
+acceptance/resolution timestamps. Display text is never parsed to identify
+participants or establish links.
+
+Three arc families are available:
+
+- **Crew life:** stable ID life:<crewId>, recorded birth, mentorship,
+  maturity, engineering succession, retirement and death milestones.
+  Parent, child, mentor and explicitly recorded succession relationships
+  link life histories. A deceased resident's arc remains accessible.
+- **Delivery:** stable ID delivery:<contractId>, actual acceptance and
+  resolution timestamps, locked cargo/reward/deadline and developing,
+  completed or failed status. Expired commitments remain in the archive.
+- **Civic crisis:** stable ID civic-crisis:<opening event sequence>.
+  A tagged confidence crisis opens an episode and its matching settlement's
+  tagged confidence recovery closes it. Deliveries link to that episode
+  only when a typed delivery event at the same settlement falls inside its
+  chronological sequence window. This records temporal overlap, not proof
+  that a delivery caused recovery. Other ports and later episodes are
+  excluded.
+
+Milestones reference immutable history sequence numbers when available.
+For older saves with untagged history, known birth/death and contract
+timestamps remain available from authoritative records; uncertain past
+event links and crisis episodes are omitted instead of reconstructed from
+ambiguous prose. Negative birth timestamps represent residents born before
+the scenario epoch. No save schema bump or separate migration is needed.
+
+The campaign contains an archive selector with the complete timeline for
+each arc and related archive identities. Current Director encounters link
+to the relevant crew, contract, civic episode or exact historical milestone.
+Briefing export includes references to relevant arcs; the full archive can
+be exported separately to user://narrative-arcs.json. The optional ranking
+service has no authority over these links or records. Arc IDs and historical
+milestones survive save/load; current summaries reflect the current state.
+
+This is a structured historical interpretation, not generated prose, a
+general causal graph or a complete narrative planner. In particular, the
+simulation does not yet track which individual crew participated in a
+delivery, so no personal credit is attributed. There is no automatic
+family-wide story synthesis or AI-generated dialogue. The archive derives
+from saved history on demand; very large histories will need indexing and
+pagination. Graphical playtesting remains outstanding.
