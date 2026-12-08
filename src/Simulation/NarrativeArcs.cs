@@ -33,7 +33,9 @@ public sealed partial class SimulationCore
         bool portOnly = x.CrewId == null && x.OtherCrewId == null;
         bool valid = e.Kind switch
         {
-            HistoryKind.CrewBorn or HistoryKind.CrewMatured or HistoryKind.CrewRetired or HistoryKind.CrewDied =>
+            HistoryKind.CrewBorn or HistoryKind.CrewMatured or HistoryKind.CrewRetired or HistoryKind.CrewDied or
+                HistoryKind.CrewConcernRaised or HistoryKind.CrewConcernResolved or HistoryKind.CrewRestGranted or
+                HistoryKind.CrewProjectCompleted or HistoryKind.CrewPriorityChanged =>
                 crewOnly && Crew(x.CrewId) && x.OtherCrewId == null,
             HistoryKind.MentorAssigned => crewOnly && Crew(x.CrewId) && Crew(x.OtherCrewId) && x.CrewId != x.OtherCrewId,
             HistoryKind.EngineeringSuccession => crewOnly && (x.CrewId == null || Crew(x.CrewId)) &&
@@ -79,6 +81,8 @@ public sealed partial class SimulationCore
                     $"{person.Name} | Generation {person.Generation + 1} | {person.LifeStage} | Age {person.AgeYearsAt(s.Second)} | Engineering {person.EngineeringSkill}/100.");
                 if (person.MentorId != null)
                     summary += $" Recorded mentor: {s.Crew.Single(c => c.Id == person.MentorId).Name}; {person.MentoredDays} mentored days in total.";
+                if (person.Agency is { } agency)
+                    summary += FormattableString.Invariant($" Ambition: {agency.Ambition}; captain trust {agency.CaptainTrust}; projects {agency.CompletedProjects}; experienced {agency.ReducedRationDays} reduced-ration days and {agency.OverworkedDays} overworked days.");
                 if (s.LifeCycles.ChiefEngineerId == person.Id) summary += " Current chief engineer.";
                 var milestones = events.Select(EventMilestone).ToList();
                 // A saved birth timestamp is evidence even without a tagged event.
