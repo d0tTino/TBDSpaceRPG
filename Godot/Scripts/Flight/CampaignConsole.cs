@@ -331,7 +331,7 @@ public partial class CampaignConsole : Control
         {
             settlements.Text += $"\n\nFRONTIER / {frontier.Site.Name}: {frontier.Stage}";
             if (frontier.Expedition is { } expedition)
-                settlements.Text += $" | Sponsor {expedition.SponsorPort} | Settlers {expedition.Settlers} | Capital {expedition.Credits} CR | Departure day {expedition.DepartureSecond / 86400.0:F2} | Arrival day {expedition.ArrivalSecond / 86400.0:F2}";
+                settlements.Text += $" | Sponsor {expedition.SponsorPort} | Settlers {expedition.Settlers} | Capital {expedition.Credits} CR | Reserved burn fuel {SimulationCore.ExpeditionFuelRemaining(frontier) / 1000.0:F1} kg | Departure day {expedition.DepartureSecond / 86400.0:F2} | Arrival day {expedition.ArrivalSecond / 86400.0:F2}";
         }
         offers = Core.DeliveryOffers();
         offerChoice.Clear();
@@ -634,7 +634,7 @@ public partial class CampaignConsole : Control
                 !settlements.Text.Contains("FRONTIER") ||
                 !narrativeArcs.Any(a => a.Id == "colony:ceres" && a.Status == NarrativeArcStatus.Completed))
                 throw new InvalidOperationException("Frontier founding or navigation presentation failed.");
-            var frontierRoute = navigation.Plan("ceres");
+            var frontierRoute = navigation.Preview("ceres");
             if (frontierRoute.FlightDays <= 0)
                 throw new InvalidOperationException("New settlement is not navigable.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
