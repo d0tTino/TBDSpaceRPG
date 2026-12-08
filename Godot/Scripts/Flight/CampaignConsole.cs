@@ -418,6 +418,22 @@ public partial class CampaignConsole : Control
             ShowArc();
             if (!arcDetail.Text.Contains("ContractDelivered"))
                 throw new InvalidOperationException("Narrative archive presentation failed.");
+            // Verify a real individual petition, its validated response and history.
+            var agencyTest = CampaignScenario.Create();
+            navigation = agencyTest;
+            Core.OrderMaintenance("a");
+            Core.AdvanceTo(5 * SimulationCore.SecondsPerDay);
+            var petition = Core.GetDirectorBrief();
+            Core.ExecuteDirectorChoice(petition.Revision, "concern:a", "rest");
+            Core.AdvanceTo(13 * SimulationCore.SecondsPerDay);
+            var recovered = Core.Snapshot().Crew.Single(p => p.Id == "a");
+            if (recovered.Agency!.Concern != CrewConcern.None ||
+                recovered.Agency.OverworkedDays != 3 || recovered.Agency.CaptainTrust <= 0)
+                throw new InvalidOperationException("Crew agency recovery failed.");
+            Refresh();
+            if (!crew.Text.Contains("Ambition") ||
+                !narrativeArcs.Single(a => a.Id == "life:a").Milestones.Any(m => m.Text.Contains("CrewRestGranted")))
+                throw new InvalidOperationException("Crew agency presentation failed.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
