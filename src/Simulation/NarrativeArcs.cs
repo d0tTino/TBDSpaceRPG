@@ -31,7 +31,7 @@ public sealed partial class SimulationCore
             })) == true;
         bool crewOnly = x.PortId == null && x.ContractId == null && x.AssociationId == null && x.BallotId == null;
         bool portOnly = x.CrewId == null && x.OtherCrewId == null && x.AssociationId == null;
-        if (x.TechnologyId != null && e.Kind is not (HistoryKind.ResearchAssigned or HistoryKind.ResearchPaused or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled))
+        if (x.TechnologyId != null && e.Kind is not (HistoryKind.ResearchAssigned or HistoryKind.ResearchPaused or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled or HistoryKind.SettlementTechnologyDiscovered or HistoryKind.SettlementTechnologyInstalled or HistoryKind.TechnologyLicensed))
             throw new InvalidDataException("Unexpected technology history subject.");
         bool valid = e.Kind switch
         {
@@ -62,6 +62,13 @@ public sealed partial class SimulationCore
                 x.TechnologyId != null && s.Research?.Knowledge.Any(k => k.Technology == x.TechnologyId &&
                     (e.Kind == HistoryKind.TechnologyDiscovered ? k.DiscoveredSecond == e.Second :
                     e.Kind == HistoryKind.TechnologyInstalled ? k.InstalledSecond == e.Second : true)) == true,
+            HistoryKind.SettlementTechnologyDiscovered or HistoryKind.SettlementTechnologyInstalled or HistoryKind.TechnologyLicensed =>
+                x.CrewId == null && x.OtherCrewId == null && x.ContractId == null && x.AssociationId == null && x.BallotId == null &&
+                x.TechnologyId != null && Port(x.PortId) &&
+                (e.Kind == HistoryKind.TechnologyLicensed
+                    ? s.Campaign!.Licenses?.Any(l => l.PortId == x.PortId && l.Technology == x.TechnologyId && l.Second == e.Second) == true
+                    : s.Campaign!.Settlements.Single(p => p.Id == x.PortId).Research?.Knowledge.Any(k => k.Technology == x.TechnologyId &&
+                        (e.Kind == HistoryKind.SettlementTechnologyDiscovered ? k.KnownSecond == e.Second && !k.Licensed : k.InstalledSecond == e.Second)) == true),
             _ => false
         };
         if (!valid) throw new InvalidDataException("Invalid structured history subjects.");
@@ -206,8 +213,9 @@ public sealed partial class SimulationCore
         }
         foreach (var entry in s.Research?.Knowledge ?? Array.Empty<TechnologyRecord>())
         {
-            var events = tagged.Where(e => e.Subjects!.TechnologyId == entry.Technology).ToArray();
-            if (events.Length == 0 && entry.ResearchSeconds == 0) continue;
+            var events = tagged.Where(e => e.Subjects!.TechnologyId == entry.Technology &&
+                (e.Subjects.PortId == null || e.Kind == HistoryKind.TechnologyLicensed)).ToArray();
+            if (events.Length == 0 && entry.ResearchSeconds == 0 && entry.DiscoveredSecond == null) continue;
             var spec = ResearchSpecification(entry.Technology);
             string summary = FormattableString.Invariant(
                 $"{entry.ResearchSeconds / 86400.0:F1}/{spec.RequiredDays} research days; ") +
