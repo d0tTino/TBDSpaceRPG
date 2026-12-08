@@ -503,3 +503,50 @@ during protected rest; there is no mutiny, freeform opinion, faction
 membership, autonomous dialogue or arbitrary personal goal planner yet.
 The 19-year regression verifies persistent grievances, changing ambitions,
 next-generation agency and time-partition/save-load determinism.
+
+## Collective crew agency
+
+New campaigns enable collective agency after individual agency. Older saves
+without the optional Associations array retain their previous behavior.
+At each daily review, two or more living non-child residents with the same
+active personal concern (overwork or reduced rations) form an association.
+The association has a stable episode ID, formation date, immutable founders,
+current supporters and cumulative historical participants. New supporters
+may join and former supporters leave as individual concerns change.
+There is at most one active association per issue. Association history uses
+typed association IDs, and the narrative archive links it to participant
+life histories without inventing political affiliations.
+
+An association starts with an open petition. The captain may accept or
+decline through validated Director choices. Acceptance applies real relief:
+normal rations or seven protected rest shifts for eligible signatories.
+The whole response is validated on an isolated snapshot before application.
+Declining reduces each current signatory's captain trust by five (bounded).
+The signatories are fixed at the moment of response, even if membership
+subsequently changes. An accepted petition is fulfilled only when every
+signatory remains alive and no longer has that concern. It becomes
+unfulfilled if a signatory dies or the 30-day review window expires before
+recovery. A later recovery does not rewrite a declined or failed response.
+An unanswered petition is withdrawn when collective support falls below
+two; a responded association closes at that threshold once any accepted
+petition has reached an outcome. Renewed grievances can then form a new
+episode. While an association remains active it does not issue repeat
+petitions, including after a declined or unfulfilled petition.
+
+Protected leave now excludes residents from the aggregate production
+operator pool in addition to maintenance and mentorship. Relief therefore
+affects actual labor and supply forecasts; it does not create resources.
+The Director shows actual supporters and trust, previews the response,
+and links to the association's historical arc. The campaign shows active
+associations and the archive preserves closed episodes and participants.
+Snapshots defensively clone all membership arrays; active supporter lists
+are validated against actual concerns on restore.
+
+This is issue-based collective action, not a full constitutional or party
+system. Associations are driven by current shared grievances, not elections,
+ideologies, strikes, leadership offices, collective bargaining over arbitrary
+policy, or cultural inheritance. The fixed thresholds and response costs
+are provisional gameplay choices. No additional automatic penalty is applied
+to an unfulfilled commitment beyond the individual experience model.
+The shared clock still pauses at supply shortages; relief that leaves too
+few production operators can create a genuine resource constraint.
