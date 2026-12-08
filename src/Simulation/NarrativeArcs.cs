@@ -35,7 +35,7 @@ public sealed partial class SimulationCore
         {
             HistoryKind.CrewBorn or HistoryKind.CrewMatured or HistoryKind.CrewRetired or HistoryKind.CrewDied or
                 HistoryKind.CrewConcernRaised or HistoryKind.CrewConcernResolved or HistoryKind.CrewRestGranted or
-                HistoryKind.CrewProjectCompleted or HistoryKind.CrewPriorityChanged =>
+                HistoryKind.CrewProjectCompleted or HistoryKind.CrewPriorityChanged or HistoryKind.CrewAmbitionChanged =>
                 crewOnly && Crew(x.CrewId) && x.OtherCrewId == null,
             HistoryKind.MentorAssigned => crewOnly && Crew(x.CrewId) && Crew(x.OtherCrewId) && x.CrewId != x.OtherCrewId,
             HistoryKind.EngineeringSuccession => crewOnly && (x.CrewId == null || Crew(x.CrewId)) &&
