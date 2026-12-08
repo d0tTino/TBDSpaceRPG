@@ -619,6 +619,24 @@ public partial class CampaignConsole : Control
                 Core.Snapshot().Campaign!.Enterprises!.Single(f => f.HomePort == vessel.OwnerPort).Revenue != trip.PaidCredits ||
                 !narrativeArcs.Single(a => a.Id == "fleet:" + vessel.Id).Milestones.Any(m => m.Text.Contains("FreightDelivered")))
                 throw new InvalidOperationException("Independent freight continuity or presentation failed.");
+            navigation = CampaignScenario.Create();
+            Core.AdvanceTo(600 * SimulationCore.SecondsPerDay);
+            var expedition = Core.Snapshot().Campaign!.Frontier!.Expedition ??
+                throw new InvalidOperationException("No frontier expedition commissioned in production campaign.");
+            if (Core.Snapshot().Campaign!.Settlements.Length != 2)
+                throw new InvalidOperationException("Frontier port exists before arrival.");
+            Core.AdvanceTo(expedition.DepartureSecond + 1);
+            Core.Save(path);
+            navigation = new CampaignNavigation(SimulationCore.Load(path));
+            Core.AdvanceTo(expedition.ArrivalSecond);
+            Refresh();
+            if (!destinations.Contains("ceres") || Core.Snapshot().Campaign!.Settlements.Length != 3 ||
+                !settlements.Text.Contains("FRONTIER") ||
+                !narrativeArcs.Any(a => a.Id == "colony:ceres" && a.Status == NarrativeArcStatus.Completed))
+                throw new InvalidOperationException("Frontier founding or navigation presentation failed.");
+            var frontierRoute = navigation.Plan("ceres");
+            if (frontierRoute.FlightDays <= 0)
+                throw new InvalidOperationException("New settlement is not navigable.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
