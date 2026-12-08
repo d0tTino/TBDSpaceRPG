@@ -35,10 +35,14 @@ public sealed partial class SimulationCore
     // Same circular prograde Hohmann equations, phase convention, second
     // rounding and sequential rocket-equation burns as the player adapter.
     // Solve minimum loaded fuel iteratively, including fuel's own mass.
-    public static FreightPlan PlanFreight(Settlement origin, Settlement destination, long epoch, long payload)
+    public static FreightPlan PlanFreight(Settlement origin, Settlement destination, long epoch, long payload) =>
+        PlanTransport(origin, destination, epoch, payload, FreightDryGrams, FreightCapacityGrams, FreightFuelCapacityGrams);
+
+    private static FreightPlan PlanTransport(Settlement origin, Settlement destination, long epoch, long payload,
+        long dryGrams, long cargoCapacity, long fuelCapacity)
     {
         if (origin.Id == destination.Id || origin.RadiusKm == destination.RadiusKm ||
-            payload < 0 || payload > FreightCapacityGrams || epoch < 0)
+            payload < 0 || payload > cargoCapacity || epoch < 0)
             throw new ArgumentException("Invalid freight route or payload.");
         const double tau = 2 * Math.PI;
         double Wrap(double a) { double r = a % tau; return r < 0 ? r + tau : r; }
@@ -58,7 +62,7 @@ public sealed partial class SimulationCore
         long fuel = 0, first = 0, second = 0;
         for (int i = 0; i < 128; i++)
         {
-            long wet = FreightDryGrams + payload + fuel;
+            long wet = dryGrams + payload + fuel;
             first = Burn(wet, dv1);
             second = Burn(wet - first, dv2);
             long required = checked(first + second);
@@ -68,7 +72,7 @@ public sealed partial class SimulationCore
                 return new FreightPlan(departure, checked(departure + (long)Math.Ceiling(flight)), first, second,
                     fuel, Math.Abs(dv1) + Math.Abs(dv2));
             }
-            if (required > FreightFuelCapacityGrams || required < fuel)
+            if (required > fuelCapacity || required < fuel)
                 throw new InvalidOperationException("Route exceeds freighter fuel capacity.");
             fuel = required;
         }
