@@ -1,5 +1,7 @@
 using System;
+
 using OrbitalMechanics;
+
 using SpaceRpg.Simulation;
 
 /// <summary>Bridges the deterministic integer clock and the analytic transfer model.</summary>
