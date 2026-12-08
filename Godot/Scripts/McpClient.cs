@@ -1,5 +1,4 @@
 using System.Net.Http;
-using SystemHttpClient = System.Net.Http.HttpClient;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -21,12 +20,16 @@ public partial class McpClient : Control
                 Endpoint = (string)cfg;
         }
 
-        GetNode<Button>("VBox/DockButton").Pressed += () => _ = SendCommand("Dock Ship");
-        GetNode<Button>("VBox/UpgradeButton").Pressed += () => _ = SendCommand("Ship/Upgrade");
-        GetNode<Button>("VBox/RelaunchButton").Pressed += () => _ = SendCommand("Ship/Relaunch");
-        var label = GetNode<Label>("VBox/UpgradeLabel");
-        var toggle = GetNode<CheckButton>("VBox/ShowUpgradesToggle");
-        toggle.Toggled += (toggled) => label.Visible = toggled;
+        var dock = GetNodeOrNull<Button>("VBox/DockButton");
+        var upgrade = GetNodeOrNull<Button>("VBox/UpgradeButton");
+        var relaunch = GetNodeOrNull<Button>("VBox/RelaunchButton");
+        if (dock != null) dock.Pressed += () => _ = SendCommand("Dock Ship");
+        if (upgrade != null) upgrade.Pressed += () => _ = SendCommand("Ship/Upgrade");
+        if (relaunch != null) relaunch.Pressed += () => _ = SendCommand("Ship/Relaunch");
+        var label = GetNodeOrNull<Label>("VBox/UpgradeLabel");
+        var toggle = GetNodeOrNull<CheckButton>("VBox/ShowUpgradesToggle");
+        if (toggle != null && label != null)
+            toggle.Toggled += (toggled) => label.Visible = toggled;
     }
 
     public async Task SendCommand(string menuPath)
@@ -43,19 +46,18 @@ public partial class McpClient : Control
         var err = req.Request(Endpoint, new string[] { "Content-Type: application/json" }, Godot.HttpClient.Method.Post, json);
         if (err != Error.Ok)
         {
-            GD.PrintErr($"Request failed: {err}");
+            LogError($"Request failed: {err}");
             req.QueueFree();
             return;
         }
         var signalData = await ToSignal(req, HttpRequest.SignalName.RequestCompleted);
-        var statusCode = req.GetResponseCode();
+        var statusCode = (long)signalData[1];
         if (statusCode != 200)
         {
             string bodyText = string.Empty;
-            if (signalData is Variant[] arr && arr.Length >= 4)
-                bodyText = arr[3].ToString();
+            if (signalData.Length >= 4)
+                bodyText = Encoding.UTF8.GetString(signalData[3].AsByteArray());
             var msg = $"HTTP error {statusCode}: {bodyText}";
-            GD.PrintErr(msg);
             LogError(msg);
         }
         req.QueueFree();
@@ -63,7 +65,7 @@ public partial class McpClient : Control
 
     partial void LogErrorExtra(string message);
 
-    partial void LogError(string message)
+    private void LogError(string message)
     {
         GD.PrintErr(message);
         _ = SendTelemetry(message);
@@ -74,7 +76,7 @@ public partial class McpClient : Control
     {
         try
         {
-            using var client = new SystemHttpClient();
+            using var client = new System.Net.Http.HttpClient();
             var json = JsonSerializer.Serialize(new { type = "godot_error", message });
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
             await client.PostAsync("http://localhost:8090/event", content);

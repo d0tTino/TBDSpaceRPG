@@ -11,9 +11,9 @@ if (fs.existsSync(emptyLogPath)) fs.unlinkSync(emptyLogPath);
 (async () => {
   try {
     const lines = [
-      JSON.stringify({ type: 'test' }),
+      JSON.stringify({ type: 'test', timestamp: '2025-01-01T00:00:00Z' }),
       'not json',
-      JSON.stringify({ type: 'generation_advanced', generation: 3 })
+      JSON.stringify({ type: 'generation_advanced', generation: 3, timestamp: '2025-01-01T00:01:00Z' })
     ].join('\n');
     await fs.promises.writeFile(logPath, lines);
 
@@ -27,7 +27,7 @@ if (fs.existsSync(emptyLogPath)) fs.unlinkSync(emptyLogPath);
     assert.strictEqual(metrics.latestGeneration, 3);
     assert.strictEqual(metrics.mostRecentEventType, 'generation_advanced');
     assert.strictEqual(typeof metrics.averageEventsPerMinute, 'number');
-    assert.ok(metrics.averageEventsPerMinute > 0);
+    assert.strictEqual(metrics.averageEventsPerMinute, 2);
 
     const metricsAgain = analytics.parseLogFile(logPath);
     assert.deepStrictEqual(metricsAgain, metrics);

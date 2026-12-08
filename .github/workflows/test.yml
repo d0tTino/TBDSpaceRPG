@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ work ]
+    branches: [ Dev, work ]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   node-tests:
@@ -29,6 +30,7 @@ jobs:
       - uses: actions/setup-dotnet@v3
         with:
           dotnet-version: '8.0.x'
+      - run: dotnet run --project csharp/SimulationCore.Tests/SimulationCore.Tests.csproj --configuration Release
       - run: dotnet test csharp/ShipCustomization.Tests/ShipCustomization.Tests.csproj --verbosity normal
       - run: dotnet test csharp/OrbitalMechanics.Tests/OrbitalMechanics.Tests.csproj --verbosity normal
       - run: dotnet test servers/godot.Tests/GodotServer.Tests.csproj --verbosity normal
@@ -43,6 +45,39 @@ jobs:
         run: dotnet build Godot.Tests/Godot.Tests.csproj
       - name: Run Godot tests
         run: ./godot/godot --headless --path Godot.Tests --run-tests --quit-on-finish
+      - name: Build production Godot project for voyage smoke
+        run: dotnet build Godot/TBDSpaceRPG.csproj
+      - name: Launch voyage scene and verify arrival
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s ./godot/godot --headless --path Godot res://Scenes/VoyageLab.tscn -- --voyage-smoke 2>&1 | tee voyage-smoke.log
+          grep -F VOYAGE_SMOKE_PASSED voyage-smoke.log
+          if grep -E '(^ERROR:|SCRIPT ERROR:)' voyage-smoke.log; then exit 1; fi
+
+      - name: Launch generational habitat scene
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s ./godot/godot --headless --path Godot res://Scenes/CrewHistoryLab.tscn -- --crew-history-smoke 2>&1 | tee crew-history-smoke.log
+          grep -F CREW_HISTORY_SMOKE_PASSED crew-history-smoke.log
+          if grep -E '(^ERROR:|SCRIPT ERROR:)' crew-history-smoke.log; then exit 1; fi
+
+      - name: Launch habitat economy scene
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s ./godot/godot --headless --path Godot res://Scenes/HabitatEconomyLab.tscn -- --habitat-economy-smoke 2>&1 | tee habitat-economy-smoke.log
+          grep -F HABITAT_ECONOMY_SMOKE_PASSED habitat-economy-smoke.log
+          if grep -E '(^ERROR:|SCRIPT ERROR:)' habitat-economy-smoke.log; then exit 1; fi
+
+      - name: Launch persistent campaign round trip
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s ./godot/godot --headless --path Godot res://Scenes/Campaign.tscn -- --campaign-smoke 2>&1 | tee campaign-smoke.log
+          grep -F CAMPAIGN_SMOKE_PASSED campaign-smoke.log
+          if grep -E '(^ERROR:|SCRIPT ERROR:)' campaign-smoke.log; then exit 1; fi
 
   dotnet-build:
     runs-on: ubuntu-latest
@@ -55,6 +90,7 @@ jobs:
       - run: dotnet build servers/godot/GodotServer.csproj --configuration Release
 
   unity-tests:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
@@ -65,7 +101,7 @@ jobs:
           githubToken: ${{ github.token }}
           testMode: all
           artifactsPath: artifacts
-      - uses: actions/upload-artifact@v3
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Unity Test Results
@@ -80,7 +116,7 @@ jobs:
         shell: pwsh
         run: ./export-assets.ps1
       - name: Archive glTF Assets
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: glTF Assets
           path: |

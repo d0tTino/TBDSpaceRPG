@@ -31,3 +31,7 @@ Export USD assets for O3DE:
 ./export-to-usd.ps1
 ```
 For Unix systems use `./export-to-usd.sh`.
+
+## Mission Design Laboratory
+
+Plan idealized coplanar interplanetary transfers with a browser-based orbital plot, launch window, fuel estimate and flight playback. Run `python -m http.server 8000 --bind 127.0.0.1` from the repository root and open `http://127.0.0.1:8000/src/MissionDesign/`. See [the model and limitations](src/MissionDesign/README.md). Run `npm run test:mission` for the dependency-free numerical regression checks.

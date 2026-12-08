@@ -29,7 +29,7 @@ if (Test-Path $ConfigFile) {
         $engineCfg = Get-Content -Path $ConfigFile -Raw | ConvertFrom-Json
         Write-Host "Using configuration from $ConfigFile" -ForegroundColor Green
     } catch {
-        Write-Warning "Failed to load engine configuration from $ConfigFile: $_"
+        Write-Warning "Failed to load engine configuration from ${ConfigFile}: $_"
     }
 }
 
@@ -67,9 +67,14 @@ function Test-ServerPort {
             $portTest = Test-NetConnection -ComputerName 'localhost' -Port $Port -InformationLevel Quiet
         } else {
             $client = [System.Net.Sockets.TcpClient]::new()
-            $task = $client.ConnectAsync('localhost', $Port)
-            $portTest = $task.Wait(500)
-            $client.Dispose()
+            try {
+                $task = $client.ConnectAsync('localhost', $Port)
+                $portTest = $task.Wait(500) -and $client.Connected
+            } catch {
+                $portTest = $false
+            } finally {
+                $client.Dispose()
+            }
         }
     }
 
@@ -79,6 +84,9 @@ function Test-ServerPort {
     }
     return $false
 }
+
+# Use the current PowerShell executable on Windows and Unix.
+$shellExecutable = (Get-Process -Id $PID).Path
 
 # First, check if any server is already running
 $unityRunning = Test-ServerPort -ServerName "Unity MCP Server" -Port $unityPort
@@ -92,7 +100,7 @@ $ksaRunning = Test-ServerPort -ServerName "KSA Adapter" -Port $ksaPort
 if (-not $unityRunning) {
     Write-Host "Starting Unity MCP Server..." -ForegroundColor Green
     $unityScript = Join-Path $scriptDir "run-mcp-server.ps1"
-    $unityProcess = Start-Process PowerShell -ArgumentList "-File `"$unityScript`" -Engine $Engine -Port $unityPort -EngineConfigFile $ConfigFile" -NoNewWindow -PassThru
+    $unityProcess = Start-Process $shellExecutable -ArgumentList "-File `"$unityScript`" -Engine $Engine -Port $unityPort -EngineConfigFile `"$ConfigFile`"" -NoNewWindow -PassThru
     Set-Content -Path (Join-Path $pidDir 'unity.pid') -Value $unityProcess.Id
 } else {
     Write-Host "Skipping Unity MCP Server (already running)" -ForegroundColor Yellow
@@ -102,7 +110,7 @@ if (-not $unityRunning) {
 if (-not $gitRunning) {
     Write-Host "Starting Git MCP Server..." -ForegroundColor Green
     $gitScript = Join-Path $scriptDir "run-git-server.ps1"
-    $gitProcess = Start-Process PowerShell -ArgumentList "-File `"$gitScript`" -Port $gitPort -ConfigFile $ConfigFile" -NoNewWindow -PassThru
+    $gitProcess = Start-Process $shellExecutable -ArgumentList "-File `"$gitScript`" -Port $gitPort -ConfigFile `"$ConfigFile`"" -NoNewWindow -PassThru
     Set-Content -Path (Join-Path $pidDir 'git.pid') -Value $gitProcess.Id
 } else {
     Write-Host "Skipping Git MCP Server (already running)" -ForegroundColor Yellow
@@ -112,7 +120,7 @@ if (-not $gitRunning) {
 if (-not $postgresRunning) {
     Write-Host "Starting Postgres MCP Server..." -ForegroundColor Green
     $postgresScript = Join-Path $scriptDir "run-postgres-server.ps1"
-    $postgresProcess = Start-Process PowerShell -ArgumentList "-File `"$postgresScript`" -Port $postgresPort -ConfigFile $ConfigFile" -NoNewWindow -PassThru
+    $postgresProcess = Start-Process $shellExecutable -ArgumentList "-File `"$postgresScript`" -Port $postgresPort -ConfigFile `"$ConfigFile`"" -NoNewWindow -PassThru
     Set-Content -Path (Join-Path $pidDir 'postgres.pid') -Value $postgresProcess.Id
 } else {
     Write-Host "Skipping Postgres MCP Server (already running)" -ForegroundColor Yellow
@@ -122,7 +130,7 @@ if (-not $postgresRunning) {
 if (-not $telemetryRunning) {
     Write-Host "Starting Telemetry Server..." -ForegroundColor Green
     $telemetryScript = Join-Path $scriptDir "run-telemetry-server.ps1"
-    $telemetryProcess = Start-Process PowerShell -ArgumentList "-File `"$telemetryScript`" -Port $telemetryPort -ConfigFile $ConfigFile" -NoNewWindow -PassThru
+    $telemetryProcess = Start-Process $shellExecutable -ArgumentList "-File `"$telemetryScript`" -Port $telemetryPort -ConfigFile `"$ConfigFile`"" -NoNewWindow -PassThru
     Set-Content -Path (Join-Path $pidDir 'telemetry.pid') -Value $telemetryProcess.Id
 } else {
     Write-Host "Skipping Telemetry Server (already running)" -ForegroundColor Yellow
@@ -132,7 +140,7 @@ if (-not $telemetryRunning) {
 if (-not $proxyRunning) {
     Write-Host "Starting MCP Proxy Server..." -ForegroundColor Green
     $proxyScript = Join-Path $scriptDir "run-mcpproxy-server.ps1"
-    $proxyProcess = Start-Process PowerShell -ArgumentList "-File `"$proxyScript`" -Port $proxyPort -ConfigFile $ConfigFile" -NoNewWindow -PassThru
+    $proxyProcess = Start-Process $shellExecutable -ArgumentList "-File `"$proxyScript`" -Port $proxyPort -ConfigFile `"$ConfigFile`"" -NoNewWindow -PassThru
     Set-Content -Path (Join-Path $pidDir 'proxy.pid') -Value $proxyProcess.Id
 } else {
     Write-Host "Skipping MCP Proxy Server (already running)" -ForegroundColor Yellow
@@ -142,7 +150,7 @@ if (-not $proxyRunning) {
 if (-not $ksaRunning) {
     Write-Host "Starting KSA Adapter..." -ForegroundColor Green
     $ksaScript = Join-Path $scriptDir "run-ksa-server.ps1"
-    $ksaProcess = Start-Process PowerShell -ArgumentList "-File `"$ksaScript`" -Port $ksaPort -ConfigFile $ConfigFile" -NoNewWindow -PassThru
+    $ksaProcess = Start-Process $shellExecutable -ArgumentList "-File `"$ksaScript`" -Port $ksaPort -ConfigFile `"$ConfigFile`"" -NoNewWindow -PassThru
     Set-Content -Path (Join-Path $pidDir 'ksa.pid') -Value $ksaProcess.Id
 } else {
     Write-Host "Skipping KSA Adapter (already running)" -ForegroundColor Yellow

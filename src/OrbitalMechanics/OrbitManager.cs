@@ -8,7 +8,7 @@ namespace OrbitalMechanics
     /// Manages all celestial bodies and provides a central lookup for orbital mechanics.
     /// Acts as a simple singleton for now.
     /// </summary>
-    public class OrbitManager : Node
+    public partial class OrbitManager : Node
     {
         public static OrbitManager Instance { get; private set; }
 

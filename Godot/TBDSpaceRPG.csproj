@@ -6,7 +6,16 @@
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../csharp/SimulationCore/SimulationCore.csproj" />
     <Compile Include="../src/GameState/GameState.cs" />
+    <Compile Include="../src/ShipCustomization/SpaceshipMovement.cs" />
+    <Compile Include="../src/OrbitalMechanics/OrbitPlanner.cs" />
+    <Compile Include="../src/OrbitalMechanics/OrbitFollower.cs" />
+    <Compile Include="../src/OrbitalMechanics/OrbitData.cs" />
+    <Compile Include="../src/OrbitalMechanics/Vector3d.cs" />
+    <Compile Include="../src/OrbitalMechanics/CelestialBody.cs" />
+    <Compile Include="../src/OrbitalMechanics/OrbitManager.cs" />
+    <Compile Include="../src/SimpleKeplerOrbits/KeplerOrbit.cs" />
     <Compile Include="../csharp/GodotStubs/HttpRequestExtensions.cs" />
 
   </ItemGroup>

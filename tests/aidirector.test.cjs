@@ -33,30 +33,34 @@ function request(port, options = {}) {
     // Wait for server to be ready
     await new Promise(resolve => setTimeout(resolve, 100));
     const root = await request(port);
-    assert.strictEqual(root.body, 'AI Director server placeholder');
-
-    const cmd = await request(port, {
-      method: 'POST',
-      path: '/command',
-      headers: { 'Content-Type': 'application/json' },
-      body: { action: 'test' },
+    assert.deepStrictEqual(JSON.parse(root.body), { service: 'AI Director', mode: 'read-only', endpoint: '/briefing' });
+    const post = (body, endpoint = '/briefing') => request(port, {
+      method: 'POST', path: endpoint, headers: { 'Content-Type': 'application/json' }, body
     });
-    assert.strictEqual(cmd.statusCode, 200);
-    assert.deepStrictEqual(JSON.parse(cmd.body), { received: { action: 'test' } });
-    const bad = await request(port, {
-      method: 'POST',
-      path: '/command',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{',
+    const brief = {
+      revision: 'A'.repeat(64), second: 0,
+      facts: [{ id: 'water', text: 'Water reserve is low.' }],
+      encounters: [
+        { id: 'routine', priority: 20, evidenceIds: ['water'] },
+        { id: 'critical', priority: 100, evidenceIds: ['water'] },
+        { id: 'also-critical', priority: 100, evidenceIds: ['water'] }
+      ]
+    };
+    const ranked = await post(brief);
+    assert.strictEqual(ranked.statusCode, 200);
+    assert.deepStrictEqual(JSON.parse(ranked.body), {
+      revision: brief.revision, rankedIds: ['also-critical', 'critical', 'routine'], mode: 'deterministic'
     });
-    assert.strictEqual(bad.statusCode, 400);
-    const empty = await request(port, {
-      method: 'POST',
-      path: '/command',
-      headers: { 'Content-Type': 'application/json' },
-      body: '',
-    });
-    assert.strictEqual(empty.statusCode, 400);
+    assert.strictEqual((await post({ action: 'test' }, '/command')).statusCode, 410);
+    assert.strictEqual((await post('{')).statusCode, 400);
+    assert.strictEqual((await post('')).statusCode, 400);
+    assert.strictEqual((await post({ ...brief, revision: 'fake' })).statusCode, 400);
+    assert.strictEqual((await post({ ...brief, encounters: [{ id: 'invented', priority: 50, evidenceIds: ['missing'] }] })).statusCode, 400);
+    assert.strictEqual((await post({ ...brief, encounters: [brief.encounters[0], brief.encounters[0]] })).statusCode, 400);
+    assert.strictEqual((await post({ ...brief, facts: [brief.facts[0], brief.facts[0]] })).statusCode, 400);
+    assert.strictEqual((await post({ ...brief, encounters: [{ id: 'bad', priority: 101, evidenceIds: ['water'] }] })).statusCode, 400);
+    const oversized = await post(' '.repeat(2 * 1024 * 1024 + 1));
+    assert.strictEqual(oversized.statusCode, 413);
 
     console.log('AI Director tests passed');
   } finally {
