@@ -308,4 +308,78 @@ var corruptFamily = family.Snapshot();
 int childIndex = Array.FindIndex(corruptFamily.Crew, c => c.Id == "child");
 corruptFamily.Crew[childIndex] = corruptFamily.Crew[childIndex] with { ParentOneId = "grandchild" };
 Reject<InvalidDataException>(() => SimulationCore.Restore(corruptFamily), "invalid lineage chronology rejected");
+// A finite regenerative economy: every gram has a source and a destination.
+var design = new EconomyDesign(3000, 500, 1000, 800, 500, 6000, 90, 200,
+    100000, 10000000, 10000);
+SimulationCore Colony(EconomyDesign? custom = null, long food = 10000, long precursor = 30000000,
+    long material = 1000000, long water = 5000000, long parts = 1000)
+{
+    var result = SimulationCore.Create(new[] {
+        new CrewMember("a", "Engineer", "Engineer", -30 * Year, EngineeringSkill: 90),
+        new CrewMember("b", "Grower", "Scientist", -25 * Year, EngineeringSkill: 10),
+        new CrewMember("c", "Operator", "Technician", -25 * Year, EngineeringSkill: 10),
+        new CrewMember("d", "Resident", "Medic", -25 * Year, EngineeringSkill: 10)
+    }, new ConsumptionRates(1000, 2000), food, water, 0);
+    result.EnableLifeCycles(populationCapacity: 4);
+    result.AssignMaintenance("a");
+    result.EnableEconomy(custom ?? design, precursor, material, parts);
+    return result;
+}
+var colony = Colony();
+var flow = colony.EconomyForecast();
+Check(flow.AdultOperators == 3 && flow.FoodProduction == 6000, "production staffing");
+Check(flow.WaterRecovery == 7200, "reclamation rate");
+Check(flow.PartsProduction == 200, "workshop rating");
+Check(flow.EssentialWatts + flow.FoodWatts + flow.RecyclerWatts + flow.WorkshopWatts <= flow.GenerationWatts, "power conservation");
+var initialEconomy = colony.Snapshot();
+colony.AdvanceTo(100 * Day);
+var hundred = colony.Snapshot();
+Check(hundred.FoodGrams == 100000, "food storage cap");
+Check(hundred.Economy!.FoodProducedUnits == 490000m * Day, "full tank curtails food conversion");
+Check(hundred.Economy.PrecursorUnits + hundred.Economy.FoodProducedUnits == initialEconomy.Economy!.PrecursorUnits, "food precursor conservation");
+Check(hundred.FoodUnits == initialEconomy.FoodUnits + hundred.Economy.FoodProducedUnits - 400000m * Day, "food stock balance");
+Check(hundred.WaterUnits == initialEconomy.WaterUnits - 800000m * Day + hundred.Economy.WaterRecoveredUnits, "water balance");
+Check(hundred.Economy.PartsUnits + hundred.Economy.PartsUsedUnits == initialEconomy.Economy.PartsUnits + hundred.Economy.PartsProducedUnits, "repair parts conservation");
+Check(hundred.Economy.MaterialUnits + hundred.Economy.PartsProducedUnits == initialEconomy.Economy.MaterialUnits, "manufacturing material conservation");
+Check(hundred.Maintenance!.ConditionBasisPoints == 10000, "funded repair maintains condition");
+var economyClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(colony))!);
+colony.AdvanceTo(120 * Day);
+for (long t = 100 * Day + 12347; t < 120 * Day; t += 12347) economyClone.AdvanceTo(t);
+economyClone.AdvanceTo(120 * Day);
+Check(Canonical(colony) == Canonical(economyClone), "economy save and time partition invariance");
+colony.AdvanceTo(10 * Year);
+Check(colony.Snapshot().Second == 10 * Year, "ten-year finite regenerative habitat");
+Check(colony.Snapshot().Blocked == ResourceShortage.None, "ten-year habitat survives");
+var limited = Colony(design with { GenerationWatts = 1300 }, food: 0);
+Check(limited.EconomyForecast().FoodProduction == 0, "water-first priority");
+Check(limited.AdvanceTo(Day) == 0 && limited.Snapshot().Blocked == ResourceShortage.Food, "power deficit blocks food");
+limited.SetPowerPolicy(PowerPolicy.FoodFirst);
+Check(limited.EconomyForecast().FoodProduction == 4800, "power reallocation");
+Check(limited.Snapshot().Blocked == ResourceShortage.None, "power policy resolves shortage");
+limited.AdvanceTo(Day);
+Check(limited.Snapshot().FoodGrams == 800, "food production and consumption simultaneous");
+var oldMaterials = limited.Snapshot().Economy!.MaterialUnits;
+limited.BuildInfrastructure(Infrastructure.SolarArray);
+Check(limited.Snapshot().Economy!.Design.GenerationWatts == 1800, "power capacity expansion");
+Check(limited.Snapshot().Economy!.MaterialUnits == oldMaterials - 50000 * Day, "construction consumes material");
+limited.BuildInfrastructure(Infrastructure.Housing);
+Check(limited.Snapshot().LifeCycles!.PopulationCapacity == 6, "housing expands birth capacity");
+limited.RegisterBirth("new", "New resident", "b");
+Check(limited.EconomyForecast().FoodDemand == 5000, "population raises demand");
+var powerless = Colony(design with { GenerationWatts = 0 }, material: 0, parts: 0);
+powerless.AdvanceTo(Day);
+Check(powerless.Snapshot().Maintenance!.ConditionBasisPoints == 9955, "no parts means no repair");
+Check(powerless.Snapshot().Economy!.PartsUsedUnits == 0, "no phantom parts");
+Reject<InvalidOperationException>(() => powerless.BuildInfrastructure(Infrastructure.SolarArray), "construction without stock rejected");
+Reject<InvalidOperationException>(() => powerless.Resupply(1000000, 0, 0), "storage overflow rejected");
+var noFeed = Colony(food: 1000, precursor: 0);
+Check(noFeed.AdvanceTo(Day) == Day / 4, "no feedstock cannot create food");
+noFeed.StockEconomy(10000, 0);
+Check(noFeed.Snapshot().Blocked == ResourceShortage.None, "delivery can resolve production shortage");
+noFeed.AdvanceTo(Day);
+Check(noFeed.Snapshot().Second == Day, "resume after delivery");
+var badEconomy = colony.Snapshot();
+Reject<InvalidDataException>(() => SimulationCore.Restore(badEconomy with {
+    Economy = badEconomy.Economy! with { PartsUnits = -1 }
+}), "invalid economy snapshot rejected");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
