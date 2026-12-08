@@ -136,7 +136,7 @@ public sealed partial class SimulationCore
             {
                 if ((c.Contracts ?? Array.Empty<DeliveryContract>()).Any(x =>
                     x.Status == ContractStatus.Accepted && x.PortId == p.Id && x.Cargo == cargo)) continue;
-                long stock = p.Stock.Get(cargo), target = i.TargetStock.Get(cargo);
+                long stock = p.Stock.Get(cargo) + IncomingFreight(c, p.Id, cargo), target = i.TargetStock.Get(cargo);
                 if (stock >= target / 2) continue;
                 var design = state.Economy!.Design;
                 long ratedCapacity = cargo switch
