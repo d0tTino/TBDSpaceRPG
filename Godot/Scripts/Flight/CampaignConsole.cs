@@ -13,6 +13,9 @@ public partial class CampaignConsole : Control
     private OptionButton destination = null!, commodity = null!, parent = null!;
     private SpinBox quantity = null!;
     private VBoxContainer directorPanel = null!;
+    private OptionButton arcChoice = null!;
+    private Label arcDetail = null!;
+    private NarrativeArc[] narrativeArcs = Array.Empty<NarrativeArc>();
     private string? directorPresentation;
     private string? directorPresentationRevision;
     private const int VisibleDirectorEncounters = 12;
@@ -43,6 +46,13 @@ public partial class CampaignConsole : Control
         Button(content, "Import presentation ranking", ImportDirectorPresentation);
         directorPanel = new VBoxContainer();
         content.AddChild(directorPanel);
+        content.AddChild(new Label { Text = "NARRATIVE ARCHIVE / LIVES, COMMITMENTS AND CIVIC HISTORY" });
+        arcChoice = new OptionButton();
+        content.AddChild(arcChoice);
+        arcChoice.ItemSelected += _ => ShowArc();
+        arcDetail = Output(content);
+        Button(content, "Export full narrative archive JSON", () => System.IO.File.WriteAllText(
+            ProjectSettings.GlobalizePath("user://narrative-arcs.json"), Core.ExportNarrativeArcs()));
         content.AddChild(new Label { Text = "NAVIGATION" });
         destination = new OptionButton();
         content.AddChild(destination);
@@ -190,6 +200,34 @@ public partial class CampaignConsole : Control
         directorPresentationRevision = brief.Revision;
     }
 
+    private void RefreshArcs()
+    {
+        string? selected = arcChoice.Selected >= 0 && arcChoice.Selected < narrativeArcs.Length
+            ? narrativeArcs[arcChoice.Selected].Id : null;
+        narrativeArcs = Core.GetNarrativeArcs();
+        arcChoice.Clear();
+        foreach (var arc in narrativeArcs)
+            arcChoice.AddItem($"{arc.Title} | {arc.Status} | {arc.Id}");
+        if (narrativeArcs.Length > 0)
+            arcChoice.Select(Math.Max(0, Array.FindIndex(narrativeArcs, a => a.Id == selected)));
+        ShowArc();
+    }
+
+    private void ShowArc()
+    {
+        if (arcChoice.Selected < 0 || arcChoice.Selected >= narrativeArcs.Length)
+        {
+            arcDetail.Text = "No narrative arcs yet.";
+            return;
+        }
+        var arc = narrativeArcs[arcChoice.Selected];
+        arcDetail.Text = arc.Title + "\n" + arc.Summary + "\n" +
+            string.Join("\n", arc.Milestones.Select(m =>
+                FormattableString.Invariant($"Day {m.Second / 86400.0:F2} | {m.Text}"))) +
+            (arc.RelatedArcIds.Length == 0 ? "" : "\nRelated archives: " + string.Join(", ",
+                arc.RelatedArcIds.Select(id => narrativeArcs.Single(a => a.Id == id).Title + " (" + id + ")")));
+    }
+
     private void RefreshDirector()
     {
         foreach (Node child in directorPanel.GetChildren())
@@ -303,6 +341,7 @@ public partial class CampaignConsole : Control
             $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available | Buy {Core.QuoteMarket(k, true)} / Sell {Core.QuoteMarket(k, false)} CR/kg")) : "Market unavailable until docking.";
         RefreshSettlements(s);
         RefreshDirector();
+        RefreshArcs();
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
             string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}"));
         parents = s.Crew.Where(p => p.LifeStage == LifeStage.Adult).Select(p => p.Id).ToArray();
@@ -359,6 +398,14 @@ public partial class CampaignConsole : Control
                 end.History.Count(h => h.Kind == HistoryKind.DirectorDecision) != 2)
                 throw new InvalidOperationException("Campaign continuity failed.");
             Refresh();
+            var deliveredArc = narrativeArcs.Single(a => a.Id == "delivery:" + contractId);
+            if (deliveredArc.Status != NarrativeArcStatus.Completed || deliveredArc.Milestones.Length != 2 ||
+                !narrativeArcs.Single(a => a.Id == "life:child").RelatedArcIds.Contains("life:b"))
+                throw new InvalidOperationException("Narrative archive continuity failed.");
+            arcChoice.Select(Array.FindIndex(narrativeArcs, a => a.Id == deliveredArc.Id));
+            ShowArc();
+            if (!arcDetail.Text.Contains("ContractDelivered"))
+                throw new InvalidOperationException("Narrative archive presentation failed.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
