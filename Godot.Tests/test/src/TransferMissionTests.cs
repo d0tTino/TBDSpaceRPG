@@ -12,7 +12,9 @@ public class TransferMissionTests : TestClass
     private const double SolarMu = 132712440018;
     private const double Day = 86400;
 
-    public TransferMissionTests(Node scene) : base(scene) { }
+    private readonly Node _scene;
+
+    public TransferMissionTests(Node scene) : base(scene) { _scene = scene; }
 
     private static CelestialBody Body(double radius, double phase = 0, double mu = SolarMu,
         double eccentricity = 0, double inclination = 0, double periapsis = 0, double node = 0)
@@ -126,5 +128,37 @@ public class TransferMissionTests : TestClass
         Near(periapsis.y, 0);
         Near(apoapsis.y, 0);
         Distance(periapsis, ellipse.GetRelativePositionAtTime(2 * halfPeriod)).ShouldBeLessThan(1e-7);
+    }
+
+    [Test]
+    public void FollowerSupportsSharedClockAndScaledCoordinates()
+    {
+        var mission = new OrbitPlanner().PlanMission(Body(Au), Body(1.523679 * Au));
+        var follower = new OrbitFollower();
+        _scene.AddChild(follower);
+        try
+        {
+            follower.SetMission(mission, simulationSecondsPerSecond: 0,
+                worldUnitsPerDistanceUnit: 1 / Au);
+            Near(follower.GlobalPosition.Length(), 1, 1e-5);
+            follower.SeekMission(mission.WaitSeconds);
+            follower.MissionStage.Value.ShouldBe(TransferStage.InFlight);
+            follower.SeekMission(mission.ArrivalSeconds);
+            follower.MissionStage.Value.ShouldBe(TransferStage.Arrived);
+            Near(follower.GlobalPosition.Length(), 1.523679, 1e-5);
+            double before = follower.MissionElapsedSeconds;
+            follower._PhysicsProcess(2);
+            Near(follower.MissionElapsedSeconds, before);
+
+            follower.SetMission(mission, simulationSecondsPerSecond: Day,
+                worldUnitsPerDistanceUnit: 1 / Au);
+            follower._PhysicsProcess(2);
+            Near(follower.MissionElapsedSeconds, 2 * Day);
+            Should.Throw<ArgumentOutOfRangeException>(() => follower.SeekMission(-1));
+        }
+        finally
+        {
+            follower.Free();
+        }
     }
 }
