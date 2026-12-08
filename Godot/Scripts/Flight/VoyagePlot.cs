@@ -1,6 +1,9 @@
 using System;
+
 using Godot;
+
 using OrbitalMechanics;
+
 using SpaceRpg.Simulation;
 
 public partial class VoyagePlot : Control
