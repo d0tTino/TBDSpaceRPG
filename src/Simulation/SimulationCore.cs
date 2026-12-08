@@ -40,7 +40,7 @@ public sealed record TransferParameters(double OriginRadiusKm, double Destinatio
 public sealed record VoyageSchedule(
     string Destination, long StartSecond, long DepartureSecond, long ArrivalSecond,
     long DepartureFuelGrams, long ArrivalFuelGrams, TransferParameters? Transfer = null);
-public sealed record HistorySubjects(string? CrewId = null, string? OtherCrewId = null, string? PortId = null, string? ContractId = null, string? AssociationId = null, string? BallotId = null);
+public sealed record HistorySubjects(string? CrewId = null, string? OtherCrewId = null, string? PortId = null, string? ContractId = null, string? AssociationId = null, string? BallotId = null, Technology? TechnologyId = null);
 public sealed record HistoryEvent(long Sequence, long Second, HistoryKind Kind, string Detail, HistorySubjects? Subjects = null);
 
 // Food and water are stored in gram-seconds (one gram = 86400 units).
