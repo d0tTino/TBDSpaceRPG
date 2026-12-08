@@ -27,7 +27,7 @@ public sealed record Settlement(string Id, string Name, double RadiusKm, double 
     CargoStock Stock, CargoStock CreditsPerKg, long Credits, SettlementIndustry? Industry = null, SettlementGovernance? Governance = null, SettlementResearch? Research = null);
 public sealed record CampaignState(string PortId, bool Docked, long Credits, long DryMassGrams,
     long FuelCapacityGrams, long MaximumWetMassGrams, double SpecificImpulseSeconds,
-    Settlement[] Settlements, DeliveryContract[]? Contracts = null, DiplomaticRelation[]? Relations = null, TechnologyLicense[]? Licenses = null, FreightVessel[]? Freight = null, FreightEnterprise[]? Enterprises = null);
+    Settlement[] Settlements, DeliveryContract[]? Contracts = null, DiplomaticRelation[]? Relations = null, TechnologyLicense[]? Licenses = null, FreightVessel[]? Freight = null, FreightEnterprise[]? Enterprises = null, FrontierState? Frontier = null);
 public sealed partial class SimulationCore
 {
     public const double SolarMu = 132712440018.0;
@@ -168,6 +168,7 @@ public sealed partial class SimulationCore
         ValidateTechnologyLicenses(s);
         ValidateFreight(s);
         ValidateEnterprises(s);
+        ValidateFrontier(s);
         if (s.Voyage == null)
         {
             if (!c.Docked || s.Stage != VoyageStage.Idle) throw new InvalidDataException("Invalid initial docking state.");
