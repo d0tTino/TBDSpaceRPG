@@ -6,7 +6,7 @@ namespace SpaceRpg.Simulation;
 
 public enum Technology { PrecisionFabrication, AdvancedRecycling }
 public sealed record TechnologyRecord(Technology Technology, long ResearchSeconds = 0,
-    long? DiscoveredSecond = null, long? InstalledSecond = null);
+    long? DiscoveredSecond = null, long? InstalledSecond = null, string? LicensedFrom = null);
 public sealed record ResearchState(bool LaboratoryBuilt, TechnologyRecord[] Knowledge,
     Technology? ActiveProject = null, string? ResearcherId = null);
 public sealed record TechnologySpec(Technology Technology, int RequiredDays, int MaterialGramsPerDay,
@@ -191,9 +191,10 @@ public sealed partial class SimulationCore
             if (record.ResearchSeconds < 0 || record.ResearchSeconds > spec.RequiredDays * SecondsPerDay ||
                 record.ResearchSeconds > s.Second || !r.LaboratoryBuilt && record.ResearchSeconds != 0 ||
                 record.DiscoveredSecond is long discovered && (discovered < record.ResearchSeconds || discovered > s.Second ||
-                    discovered % SecondsPerDay != 0 || record.ResearchSeconds != spec.RequiredDays * SecondsPerDay) ||
+                    record.LicensedFrom == null && (discovered % SecondsPerDay != 0 || record.ResearchSeconds != spec.RequiredDays * SecondsPerDay)) ||
                 record.InstalledSecond is long installed && (record.DiscoveredSecond == null || installed < record.DiscoveredSecond || installed > s.Second) ||
-                record.ResearchSeconds > 0 && spec.Prerequisite is Technology prerequisite &&
+                (record.LicensedFrom != null && (record.DiscoveredSecond == null || s.Campaign == null)) ||
+                (record.ResearchSeconds > 0 || record.DiscoveredSecond != null) && spec.Prerequisite is Technology prerequisite &&
                     !r.Knowledge.Any(x => x.Technology == prerequisite && x.DiscoveredSecond != null &&
                         (record.DiscoveredSecond == null || x.DiscoveredSecond <= record.DiscoveredSecond)))
                 throw new InvalidDataException("Invalid technology record.");
