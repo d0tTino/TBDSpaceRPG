@@ -12,6 +12,7 @@
     <PackageReference Include="Chickensoft.GoDotTest" Version="1.7.4" />
     <PackageReference Include="Shouldly" Version="4.3.0" />
     <ProjectReference Include="../servers/godot/GodotServer.csproj" />
+    <ProjectReference Include="../csharp/SimulationCore/SimulationCore.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../csharp/GodotStubs/HttpRequestExtensions.cs" />
