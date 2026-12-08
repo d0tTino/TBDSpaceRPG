@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -29,8 +29,8 @@ public sealed partial class SimulationCore
                 HistoryKind.ContractExpired => c.Status == ContractStatus.Expired && c.ResolvedSecond == e.Second,
                 _ => false
             })) == true;
-        bool crewOnly = x.PortId == null && x.ContractId == null;
-        bool portOnly = x.CrewId == null && x.OtherCrewId == null;
+        bool crewOnly = x.PortId == null && x.ContractId == null && x.AssociationId == null;
+        bool portOnly = x.CrewId == null && x.OtherCrewId == null && x.AssociationId == null;
         bool valid = e.Kind switch
         {
             HistoryKind.CrewBorn or HistoryKind.CrewMatured or HistoryKind.CrewRetired or HistoryKind.CrewDied or
@@ -45,6 +45,11 @@ public sealed partial class SimulationCore
                 portOnly && Port(x.PortId) && x.ContractId == null,
             HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired =>
                 portOnly && Port(x.PortId) && Contract(x.ContractId),
+            HistoryKind.AssociationFormed or HistoryKind.AssociationSupportChanged or HistoryKind.AssociationPetitionResponded or
+                HistoryKind.AssociationPetitionOutcome or HistoryKind.AssociationEnded =>
+                x.CrewId == null && x.OtherCrewId == null && x.PortId == null && x.ContractId == null &&
+                x.AssociationId != null && s.Associations?.Any(a => a.Id == x.AssociationId && e.Second >= a.FormedSecond &&
+                    e.Second <= (a.EndedSecond ?? s.Second)) == true,
             _ => false
         };
         if (!valid) throw new InvalidDataException("Invalid structured history subjects.");
@@ -77,6 +82,8 @@ public sealed partial class SimulationCore
                 foreach (var e in events)
                     foreach (string? id in new[] { e.Subjects!.CrewId, e.Subjects.OtherCrewId })
                         if (id != null && id != person.Id) links.Add(CrewArcId(id));
+                foreach (var a in s.Associations ?? Array.Empty<CrewAssociation>())
+                    if (a.Participants.Contains(person.Id)) links.Add("association:" + a.Id);
                 string summary = FormattableString.Invariant(
                     $"{person.Name} | Generation {person.Generation + 1} | {person.LifeStage} | Age {person.AgeYearsAt(s.Second)} | Engineering {person.EngineeringSkill}/100.");
                 if (person.MentorId != null)
@@ -158,6 +165,17 @@ public sealed partial class SimulationCore
                     (related.Length == 0 ? "" : " Contract deliveries occurred during this episode; overlap does not establish causation."),
                     events.Select(EventMilestone).ToArray(), related));
             }
+        }
+        foreach (var a in s.Associations ?? Array.Empty<CrewAssociation>())
+        {
+            var events = tagged.Where(e => e.Subjects!.AssociationId == a.Id).Select(EventMilestone).ToArray();
+            var status = a.EndedSecond == null ? NarrativeArcStatus.Developing :
+                a.Petition == PetitionStatus.Fulfilled ? NarrativeArcStatus.Completed :
+                a.Petition is PetitionStatus.Declined or PetitionStatus.Unfulfilled ? NarrativeArcStatus.Failed : NarrativeArcStatus.Completed;
+            arcs.Add(new NarrativeArc("association:" + a.Id, NarrativeArcKind.CrewAssociation, status,
+                "Crew association: " + a.Issue,
+                $"Petition {a.Petition}; {a.Supporters.Length} supporters at last review; {a.Participants.Length} historical participants.",
+                events, a.Participants.Select(CrewArcId).ToArray()));
         }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
