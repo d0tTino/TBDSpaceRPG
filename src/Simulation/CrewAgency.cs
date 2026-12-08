@@ -107,12 +107,23 @@ public sealed partial class SimulationCore
                 Record(HistoryKind.CrewProjectCompleted, $"{p.Id}: {a.Ambition} personal project {completed}",
                     new HistorySubjects(CrewId: p.Id));
             }
-            var priority = concern == CrewConcern.Overwork ? CrewPriority.Rest : a.Ambition;
+            var ambition = a.Ambition;
+            if (p.LifeStage == LifeStage.Retired && ambition == CrewPriority.Duty)
+                ambition = CrewPriority.Social;
+            else if (p.LifeStage == LifeStage.Adult && ambition == CrewPriority.Learning &&
+                p.EngineeringSkill >= 80 && completed > 0)
+                ambition = CrewPriority.Duty;
+            if (ambition != a.Ambition)
+            {
+                progress = 0;
+                Record(HistoryKind.CrewAmbitionChanged, $"{p.Id}: {a.Ambition} -> {ambition}", new HistorySubjects(CrewId: p.Id));
+            }
+            var priority = concern == CrewConcern.Overwork ? CrewPriority.Rest : ambition;
             if (p.Priority != priority)
                 Record(HistoryKind.CrewPriorityChanged, $"{p.Id}: {p.Priority} -> {priority}", new HistorySubjects(CrewId: p.Id));
             crew[i] = p with { Priority = priority, Agency = a with
             {
-                CaptainTrust = trust, ExperiencedDays = checked(a.ExperiencedDays + 1),
+                Ambition = ambition, CaptainTrust = trust, ExperiencedDays = checked(a.ExperiencedDays + 1),
                 ReducedRationDays = a.ReducedRationDays + (reduced ? 1 : 0),
                 OverworkedDays = a.OverworkedDays + (overworked ? 1 : 0),
                 RationStreak = rationStreak, ExhaustionStreak = exhaustionStreak,
