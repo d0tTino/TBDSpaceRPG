@@ -1,0 +1,218 @@
+using System;
+using System.Linq;
+
+using Godot;
+
+using SpaceRpg.Simulation;
+
+public partial class CampaignConsole : Control
+{
+    private CampaignNavigation navigation = null!;
+    private SimulationCore Core => navigation.Core;
+    private Label overview = null!, market = null!, route = null!, history = null!, error = null!, crew = null!;
+    private OptionButton destination = null!, commodity = null!, parent = null!;
+    private SpinBox quantity = null!;
+    private LineEdit childName = null!;
+    private string[] destinations = Array.Empty<string>(), parents = Array.Empty<string>();
+    private string SavePath => ProjectSettings.GlobalizePath("user://campaign.json");
+
+    public override void _Ready()
+    {
+        var scroll = new ScrollContainer();
+        AddChild(scroll);
+        scroll.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        var content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        scroll.AddChild(content);
+        var title = new Label { Text = "TBD SPACE RPG / CAMPAIGN" };
+        title.AddThemeFontSizeOverride("font_size", 24);
+        content.AddChild(title);
+        overview = Output(content);
+        error = Output(content);
+        content.AddChild(new Label { Text = "NAVIGATION" });
+        destination = new OptionButton();
+        content.AddChild(destination);
+        var travel = new HBoxContainer();
+        content.AddChild(travel);
+        Button(travel, "Preview route", Preview);
+        Button(travel, "Commit transfer", () => navigation.Depart(SelectedDestination()));
+        Button(travel, "Dock at arrival", () => Core.DockAtArrival());
+        route = Output(content);
+        var time = new HBoxContainer();
+        content.AddChild(time);
+        Button(time, "Advance 1 day", () => Advance(1));
+        Button(time, "Advance 30 days", () => Advance(30));
+        Button(time, "Next voyage milestone", Milestone);
+        content.AddChild(new Label { Text = "SETTLEMENT MARKET / WHOLE KILOGRAMS" });
+        commodity = new OptionButton();
+        foreach (var cargo in Enum.GetValues<Cargo>()) commodity.AddItem(cargo.ToString(), (int)cargo);
+        content.AddChild(commodity);
+        quantity = new SpinBox { MinValue = 1, MaxValue = 100000, Step = 1, Value = 100 };
+        content.AddChild(quantity);
+        var trade = new HBoxContainer();
+        content.AddChild(trade);
+        Button(trade, "Buy", () => Trade(1));
+        Button(trade, "Sell", () => Trade(-1));
+        market = Output(content);
+        content.AddChild(new Label { Text = "HABITAT OPERATIONS" });
+        var power = new HBoxContainer();
+        content.AddChild(power);
+        Button(power, "Water first", () => Core.SetPowerPolicy(PowerPolicy.WaterFirst));
+        Button(power, "Food first", () => Core.SetPowerPolicy(PowerPolicy.FoodFirst));
+        Button(power, "Workshop first", () => Core.SetPowerPolicy(PowerPolicy.ManufacturingFirst));
+        var rations = new HBoxContainer();
+        content.AddChild(rations);
+        Button(rations, "Normal rations", () => Core.SetRations(RationPolicy.Normal));
+        Button(rations, "Reduced rations", () => Core.SetRations(RationPolicy.Reduced));
+        Button(content, "Delegate maintenance", () => Core.DelegateMaintenance());
+        Button(content, "Assign best engineer alone", AssignEngineer);
+        var modules = new GridContainer { Columns = 2 };
+        content.AddChild(modules);
+        foreach (var module in Enum.GetValues<Infrastructure>())
+            Button(modules, "Build " + module, () => Core.BuildInfrastructure(module));
+        content.AddChild(new Label { Text = "CREW / FAMILY" });
+        crew = Output(content);
+        parent = new OptionButton();
+        content.AddChild(parent);
+        childName = new LineEdit { PlaceholderText = "New resident name" };
+        content.AddChild(childName);
+        Button(content, "Register child", Birth);
+        var saves = new HBoxContainer();
+        content.AddChild(saves);
+        Button(saves, "Save campaign", () => Core.Save(SavePath));
+        Button(saves, "Load campaign", () => navigation = new CampaignNavigation(SimulationCore.Load(SavePath)));
+        Button(saves, "Reset campaign", Start);
+        history = Output(content);
+        Start();
+        Refresh();
+        if (OS.GetCmdlineUserArgs().Contains("--campaign-smoke"))
+            Callable.From(RunSmoke).CallDeferred();
+    }
+
+    private static Label Output(Container parent)
+    {
+        var label = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        parent.AddChild(label);
+        return label;
+    }
+
+    private void Button(Container container, string title, Action action)
+    {
+        var button = new Button { Text = title };
+        container.AddChild(button);
+        button.Pressed += () =>
+        {
+            try { action(); error.Text = ""; Refresh(); }
+            catch (Exception ex) { error.Text = ex.Message; }
+        };
+    }
+
+    private void Start()
+    {
+        navigation = CampaignScenario.Create();
+        route.Text = "";
+    }
+
+    private string SelectedDestination() => destination.Selected >= 0 && destination.Selected < destinations.Length
+        ? destinations[destination.Selected] : throw new InvalidOperationException("Select a destination.");
+
+    private void Preview()
+    {
+        var plan = navigation.Preview(SelectedDestination());
+        route.Text = FormattableString.Invariant(
+            $"{plan.Origin} -> {plan.Destination} | Wait {plan.WaitDays:F2} d | Flight {plan.FlightDays:F2} d | Delta-v {plan.DeltaV:F3} km/s | Required propellant {plan.FuelGrams / 1000.0:F1} kg");
+    }
+
+    private void Advance(int days) => Core.AdvanceTo(checked(Core.Snapshot().Second + days * SimulationCore.SecondsPerDay));
+    private void Milestone()
+    {
+        var s = Core.Snapshot();
+        if (s.Voyage == null || s.Stage == VoyageStage.Arrived) throw new InvalidOperationException("No active transfer.");
+        Core.AdvanceTo(s.Stage == VoyageStage.Waiting ? s.Voyage.DepartureSecond : s.Voyage.ArrivalSecond);
+    }
+
+    private void Trade(int sign) => Core.TradeCargo((Cargo)commodity.GetSelectedId(), sign * (long)quantity.Value);
+
+    private void AssignEngineer()
+    {
+        var engineer = Core.Snapshot().Crew.Where(c => c.LifeStage == LifeStage.Adult)
+            .OrderByDescending(c => c.EngineeringSkill).ThenBy(c => c.Id, StringComparer.Ordinal).FirstOrDefault();
+        Core.OrderMaintenance(engineer?.Id);
+    }
+
+    private void Birth()
+    {
+        if (parent.Selected < 0 || parent.Selected >= parents.Length)
+            throw new InvalidOperationException("Choose an adult parent.");
+        Core.RegisterBirth("resident-" + (Core.Snapshot().History.Length + 1), childName.Text.Trim(), parents[parent.Selected]);
+        childName.Text = "";
+    }
+
+    private void Refresh()
+    {
+        var s = Core.Snapshot();
+        var c = s.Campaign!;
+        var e = s.Economy!;
+        var f = Core.EconomyForecast();
+        var port = c.Settlements.Single(p => p.Id == c.PortId);
+        const decimal unitsPerKg = SimulationCore.SecondsPerDay * 1000m;
+        var forecast = Core.Forecast();
+        string status = c.Docked ? "Docked: " + port.Name :
+            $"{s.Stage}: {port.Name} -> {c.Settlements.Single(p => p.Id == s.Voyage!.Destination).Name}";
+        overview.Text = FormattableString.Invariant(
+            $"Day {s.Second / 86400.0:F2} | {status} | Credits {c.Credits}\nWet mass {SimulationCore.CampaignWetMass(s) / 1000m:F1}/{c.MaximumWetMassGrams / 1000.0:F1} kg | Fuel {s.FuelGrams / 1000.0:F1}/{c.FuelCapacityGrams / 1000.0:F1} kg\nFood {s.FoodGrams / 1000m:F1} kg | Water {s.WaterGrams / 1000m:F1} kg | Precursors {e.PrecursorUnits / unitsPerKg:F1} kg | Materials {e.MaterialUnits / unitsPerKg:F1} kg | Parts {e.PartsUnits / unitsPerKg:F1} kg\nPower {f.GenerationWatts} W | {e.Policy} | Food {f.FoodProduction / 1000.0:F1} kg/day | Water loss {(f.WaterDemand - f.WaterRecovery) / 1000.0:F2} kg/day | Recycler {s.Maintenance!.ConditionBasisPoints / 100.0:F1}%\nSupply runway {forecast.SecondsUntilShortage / 86400.0:F1} days at current rates | Shortage {s.Blocked}");
+        string? selected = destination.Selected >= 0 && destination.Selected < destinations.Length ? destinations[destination.Selected] : null;
+        destinations = c.Settlements.Where(p => p.Id != c.PortId).Select(p => p.Id).ToArray();
+        destination.Clear();
+        foreach (string id in destinations) destination.AddItem(c.Settlements.Single(p => p.Id == id).Name);
+        destination.Select(Math.Max(0, Array.IndexOf(destinations, selected)));
+        market.Text = c.Docked ? $"Treasury: {port.Credits} credits\n" + string.Join("\n", Enum.GetValues<Cargo>().Select(k =>
+            $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available, {port.CreditsPerKg.Get(k)} credits/kg")) : "Market unavailable until docking.";
+        crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
+            string.Join("\n", s.Crew.Select(p => $"{p.Name} | Generation {p.Generation + 1} | {p.LifeStage} | Age {p.AgeYearsAt(s.Second)} | Engineering {p.EngineeringSkill}/100 | {p.LastActivity}"));
+        parents = s.Crew.Where(p => p.LifeStage == LifeStage.Adult).Select(p => p.Id).ToArray();
+        parent.Clear();
+        foreach (string id in parents) parent.AddItem(s.Crew.Single(p => p.Id == id).Name);
+        history.Text = "CAMPAIGN CHRONICLE\n" + string.Join("\n", s.History.Where(h =>
+            h.Kind is HistoryKind.CampaignStarted or HistoryKind.VoyageScheduled or HistoryKind.Departed or HistoryKind.Arrived
+                or HistoryKind.SettlementDocked or HistoryKind.CargoTraded or HistoryKind.InfrastructureBuilt or HistoryKind.CrewBorn
+                or HistoryKind.EngineeringSuccession or HistoryKind.SuppliesExhausted).TakeLast(24).Select(h =>
+                    $"Day {h.Second / 86400.0:F1} | {h.Kind}: {h.Detail}"));
+    }
+
+    private void RunSmoke()
+    {
+        string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tbd-campaign-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var start = Core.Snapshot();
+            Core.BuildInfrastructure(Infrastructure.SolarArray);
+            Core.RegisterBirth("child", "Rowan", "b");
+            Core.TradeCargo(Cargo.Propellant, 8000);
+            navigation.Depart("mars");
+            var outward = Core.Snapshot().Voyage!;
+            Core.AdvanceTo(outward.DepartureSecond + (outward.ArrivalSecond - outward.DepartureSecond) / 2);
+            Core.Save(path);
+            navigation = new CampaignNavigation(SimulationCore.Load(path));
+            Core.AdvanceTo(outward.ArrivalSecond);
+            Core.DockAtArrival();
+            Core.TradeCargo(Cargo.Propellant, 10000);
+            Core.TradeCargo(Cargo.Material, 100);
+            Core.TradeCargo(Cargo.Water, 1000);
+            navigation.Depart("earth");
+            Core.AdvanceTo(Core.Snapshot().Voyage!.ArrivalSecond);
+            Core.DockAtArrival();
+            var end = Core.Snapshot();
+            if (end.Campaign!.PortId != "earth" || end.Crew.Length != 5 ||
+                end.History.Count(h => h.Kind == HistoryKind.SettlementDocked) != 2 ||
+                end.Economy!.Design.GenerationWatts != start.Economy!.Design.GenerationWatts + 500 ||
+                end.Campaign.Settlements.Single(s => s.Id == "mars").Stock.Material !=
+                    start.Campaign!.Settlements.Single(s => s.Id == "mars").Stock.Material - 100000)
+                throw new InvalidOperationException("Campaign continuity failed.");
+            Refresh();
+            GD.Print("CAMPAIGN_SMOKE_PASSED");
+            GetTree().Quit(0);
+        }
+        catch (Exception ex) { GD.PrintErr(ex); GetTree().Quit(1); }
+        finally { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); }
+    }
+}
