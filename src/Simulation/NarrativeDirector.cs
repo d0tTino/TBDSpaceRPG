@@ -185,6 +185,15 @@ public sealed partial class SimulationCore
                     offer.ShipPurchases ? DirectorActionKind.BuyTechnologyLicense : DirectorActionKind.SellTechnologyLicense,
                     offer.Technology.ToString()));
         }
+        foreach (var v in (s.Campaign?.Freight ?? Array.Empty<FreightVessel>()).Where(v => v.Trip != null))
+        {
+            var trip = v.Trip!;
+            string id = "fleet:" + v.Id;
+            var proof = Fact(id, Invariant($"{v.Id}: {v.Stage}; {v.CargoGrams / 1000.0:F1} kg {trip.Cargo} aboard; destination {trip.Destination}; arrival day {trip.ArrivalSecond / 86400.0:F2}."));
+            Add(id, 52, "Independent freight traffic",
+                "Another vessel is carrying actual supplies. Its shipment is not yet in destination stock; expected incoming cargo reduces new delivery offers.",
+                new[] { proof });
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -271,6 +280,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("fleet:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("technology:", StringComparison.Ordinal))
                 return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("charter:", StringComparison.Ordinal))
