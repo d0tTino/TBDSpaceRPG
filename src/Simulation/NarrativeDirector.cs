@@ -103,9 +103,14 @@ public sealed partial class SimulationCore
                 var port = campaign.Settlements.Single(p => p.Id == offer.PortId);
                 string id = "offer:" + offer.PortId + ":" + offer.Cargo;
                 var proof = Fact(id, Invariant($"{port.Name} requests {offer.Kilograms} kg {offer.Cargo}; funded reward {offer.RewardCredits} credits."));
-                Add(id, offer.Cargo is Cargo.Food or Cargo.Water ? 75 : 45, "A request from " + port.Name,
+                var evidence = new List<string> { proof };
+                bool civicPressure = facts.Any(f => f.Id == "civic:" + port.Id);
+                if (civicPressure) evidence.Add("civic:" + port.Id);
+                if (offer.Cargo is Cargo.Food or Cargo.Water) evidence.Add(resources);
+                Add(id, civicPressure ? 82 : offer.Cargo is Cargo.Food or Cargo.Water ? 75 : 45, "A request from " + port.Name,
+                    (civicPressure ? "The requesting settlement is under civic pressure. " : "") +
                     "A shortage-generated delivery offer is available. Acceptance reserves the reward, not the cargo or a feasible flight. Check storage, supplies and navigation before committing.",
-                    new[] { proof }, new DirectorChoice("accept", "Accept funded delivery", DirectorActionKind.AcceptDelivery, offer.PortId, offer.Cargo));
+                    evidence, new DirectorChoice("accept", "Accept funded delivery", DirectorActionKind.AcceptDelivery, offer.PortId, offer.Cargo));
             }
             foreach (var contract in (campaign.Contracts ?? Array.Empty<DeliveryContract>()).Where(c => c.Status == ContractStatus.Accepted))
             {
@@ -113,9 +118,27 @@ public sealed partial class SimulationCore
                 string id = "contract:" + contract.Id;
                 long remaining = contract.DeadlineSecond - s.Second;
                 var proof = Fact(id, Invariant($"{contract.Kilograms} kg {contract.Cargo} to {port.Name}; due day {contract.DeadlineSecond / 86400}; reward {contract.RewardCredits} credits; {remaining / 86400.0:F1} days remaining."));
-                Add(id, remaining <= 30 * SecondsPerDay ? 90 : 70, "An outstanding commitment",
-                    "The contract is active. Delivery requires sufficient cargo and docking at the requesting port before the deadline; expiry affects reputation.",
-                    new[] { proof }, new DirectorChoice("deliver", "Deliver contracted cargo", DirectorActionKind.DeliverContract, contract.Id));
+                decimal availableGrams = contract.Cargo switch
+                {
+                    Cargo.Food => s.FoodGrams,
+                    Cargo.Water => s.WaterGrams,
+                    Cargo.Propellant => s.FuelGrams,
+                    Cargo.Precursors => s.Economy!.PrecursorUnits / (decimal)SecondsPerDay,
+                    Cargo.Material => s.Economy!.MaterialUnits / (decimal)SecondsPerDay,
+                    Cargo.Parts => s.Economy!.PartsUnits / (decimal)SecondsPerDay,
+                    _ => 0
+                };
+                var cargoFact = Fact(id + ":cargo", Invariant($"Ship holds {availableGrams / 1000m:F2} kg {contract.Cargo}; docked at requesting port: {campaign.Docked && campaign.PortId == port.Id}."));
+                var evidence = new List<string> { proof, cargoFact };
+                if (facts.Any(f => f.Id == "civic:" + port.Id)) evidence.Add("civic:" + port.Id);
+                bool survivalCargo = contract.Cargo is Cargo.Food or Cargo.Water;
+                if (survivalCargo) evidence.Add(resources);
+                bool tight = survivalCargo && forecast.SecondsUntilShortage < 30 * SecondsPerDay;
+                Add(id, remaining <= 30 * SecondsPerDay || tight ? 90 : 70,
+                    tight ? "Relief abroad, survival aboard" : "An outstanding commitment",
+                    "The contract is active. Delivery requires sufficient cargo and docking at the requesting port before the deadline; expiry affects reputation." +
+                    (tight ? " The ship also has a short supply runway at current rates. Giving up survival cargo may worsen it." : ""),
+                    evidence, new DirectorChoice("deliver", "Deliver contracted cargo", DirectorActionKind.DeliverContract, contract.Id));
             }
             foreach (var relation in (campaign.Relations ?? Array.Empty<DiplomaticRelation>()).Where(r => RelationStatus(r.Standing) == DiplomaticStatus.Strained))
             {
@@ -142,6 +165,11 @@ public sealed partial class SimulationCore
         return new DirectorBrief(DirectorRevision(s), s.Second, facts.ToArray(), encounters
             .OrderByDescending(e => e.Priority).ThenBy(e => e.Id, StringComparer.Ordinal).ToArray());
     }
+
+    public string ExportDirectorBrief() => JsonSerializer.Serialize(GetDirectorBrief(), new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    });
 
     private void ApplyDirectorChoice(DirectorChoice choice)
     {
