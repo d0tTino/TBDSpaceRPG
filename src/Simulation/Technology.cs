@@ -82,7 +82,7 @@ public sealed partial class SimulationCore
         if (r.ActiveProject == technology && r.ResearcherId == researcherId) return;
         state = state with { Research = r with { ActiveProject = technology, ResearcherId = researcherId } };
         RecheckEconomyShortage();
-        Record(HistoryKind.ResearchAssigned, $"{technology}: {researcherId} assigned.");
+        Record(HistoryKind.ResearchAssigned, $"{technology}: {researcherId} assigned.", new HistorySubjects(CrewId: researcherId, TechnologyId: technology));
     }
 
     public void PauseResearch()
@@ -91,7 +91,7 @@ public sealed partial class SimulationCore
         if (r.ActiveProject == null) return;
         state = state with { Research = r with { ActiveProject = null, ResearcherId = null } };
         RecheckEconomyShortage();
-        Record(HistoryKind.ResearchPaused, r.ActiveProject.ToString()!);
+        Record(HistoryKind.ResearchPaused, r.ActiveProject.ToString()!, new HistorySubjects(TechnologyId: r.ActiveProject));
     }
 
     private void AdvanceResearch(long seconds, EconomyFlow flow)
@@ -138,7 +138,7 @@ public sealed partial class SimulationCore
             Knowledge = r.Knowledge.Select(x => finished.Contains(x.Technology)
                 ? x with { DiscoveredSecond = state.Second } : x).ToArray() } };
         foreach (var tech in complete)
-            Record(HistoryKind.TechnologyDiscovered, $"{tech.Technology}: validated knowledge archived.");
+            Record(HistoryKind.TechnologyDiscovered, $"{tech.Technology}: validated knowledge archived.", new HistorySubjects(TechnologyId: tech.Technology));
     }
 
     public void InstallTechnology(Technology technology)
@@ -154,7 +154,7 @@ public sealed partial class SimulationCore
         state = state with { Research = r with { Knowledge = r.Knowledge.Select(x => x.Technology == technology
             ? x with { InstalledSecond = state.Second } : x).ToArray() } };
         RecheckEconomyShortage();
-        Record(HistoryKind.TechnologyInstalled, $"{technology}: installed for {spec.InstallationGrams / 1000} kg material.");
+        Record(HistoryKind.TechnologyInstalled, $"{technology}: installed for {spec.InstallationGrams / 1000} kg material.", new HistorySubjects(TechnologyId: technology));
     }
 
     public static bool TechnologyOperational(WorldState s, Technology technology) =>
