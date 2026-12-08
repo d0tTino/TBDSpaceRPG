@@ -13,9 +13,12 @@ public enum HistoryKind { VoyageScheduled, Departed, Arrived, SuppliesExhausted,
 
 public sealed record CrewMember(string Id, string Name, string Role, long BirthSecond);
 public sealed record ConsumptionRates(long FoodGramsPerPersonDay, long WaterGramsPerPersonDay);
+public sealed record TransferParameters(double OriginRadiusKm, double DestinationRadiusKm,
+    double CentralMu, double OriginAngle, double DestinationAngle,
+    long WetMassGrams, double SpecificImpulseSeconds);
 public sealed record VoyageSchedule(
     string Destination, long StartSecond, long DepartureSecond, long ArrivalSecond,
-    long DepartureFuelGrams, long ArrivalFuelGrams);
+    long DepartureFuelGrams, long ArrivalFuelGrams, TransferParameters? Transfer = null);
 public sealed record HistoryEvent(long Sequence, long Second, HistoryKind Kind, string Detail);
 
 // Food and water are stored in gram-seconds (one gram = 86400 units).
@@ -64,7 +67,7 @@ public sealed class SimulationCore
     }
 
     public void ScheduleVoyage(string destination, long waitSeconds, long flightSeconds,
-        long departureFuelGrams, long arrivalFuelGrams)
+        long departureFuelGrams, long arrivalFuelGrams, TransferParameters? transfer = null)
     {
         if (state.Stage is VoyageStage.Waiting or VoyageStage.InFlight)
             throw new InvalidOperationException("A voyage is already active.");
@@ -73,13 +76,14 @@ public sealed class SimulationCore
         if (string.IsNullOrWhiteSpace(destination) || waitSeconds < 0 || flightSeconds <= 0 ||
             departureFuelGrams < 0 || arrivalFuelGrams < 0)
             throw new ArgumentException("Invalid voyage parameters.");
+        ValidateTransfer(transfer);
         if (checked(departureFuelGrams + arrivalFuelGrams) > state.FuelGrams)
             throw new InvalidOperationException("Insufficient propellant for both burns.");
 
         long departure = checked(state.Second + waitSeconds);
         long arrival = checked(departure + flightSeconds);
         var voyage = new VoyageSchedule(destination, state.Second, departure, arrival,
-            departureFuelGrams, arrivalFuelGrams);
+            departureFuelGrams, arrivalFuelGrams, transfer);
         state = state with { Voyage = voyage, Stage = VoyageStage.Waiting };
         Record(HistoryKind.VoyageScheduled, destination);
         ProcessBoundary();
@@ -196,6 +200,19 @@ public sealed class SimulationCore
             ?? throw new InvalidDataException("Missing simulation state."));
     }
 
+    private static void ValidateTransfer(TransferParameters? p)
+    {
+        if (p == null) return;
+        if (!double.IsFinite(p.OriginRadiusKm) || p.OriginRadiusKm <= 0 ||
+            !double.IsFinite(p.DestinationRadiusKm) || p.DestinationRadiusKm <= 0 ||
+            p.OriginRadiusKm == p.DestinationRadiusKm ||
+            !double.IsFinite(p.CentralMu) || p.CentralMu <= 0 ||
+            !double.IsFinite(p.OriginAngle) || !double.IsFinite(p.DestinationAngle) ||
+            p.WetMassGrams <= 0 || !double.IsFinite(p.SpecificImpulseSeconds) ||
+            p.SpecificImpulseSeconds <= 0)
+            throw new ArgumentException("Invalid orbital transfer parameters.");
+    }
+
     private static void Validate(WorldState s)
     {
         ArgumentNullException.ThrowIfNull(s);
@@ -224,6 +241,7 @@ public sealed class SimulationCore
             throw new InvalidDataException("Inconsistent voyage state.");
         if (v != null)
         {
+            ValidateTransfer(v.Transfer);
             if (string.IsNullOrWhiteSpace(v.Destination) || v.StartSecond < 0 ||
                 v.StartSecond > s.Second || v.DepartureSecond < v.StartSecond ||
                 v.ArrivalSecond <= v.DepartureSecond || v.DepartureFuelGrams < 0 ||
