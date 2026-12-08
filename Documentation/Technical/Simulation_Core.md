@@ -649,3 +649,63 @@ deployment, conservation, retirement-driven regression, and restoration.
 The headless campaign smoke exercises discovery and installation across a
 mid-project save/reload. No technology trading, independent station research,
 arbitrary inventions, or live language-model research is implemented yet.
+
+## Independent settlement research and technology licensing
+
+New campaigns enable independent research at Earth and Mars. Each industrial
+settlement has its own optional archive, research timescale and daily material
+budget. Older saves without settlement research retain their previous industry
+behavior. At each daily boundary, after local production and consumption,
+a settlement can perform one research day or one installation activity.
+Research is suspended during unmet essential food/water demand or a public
+confidence emergency. At least one quarter of target material reserves must
+remain after the activity. Installation also requires parts, with the same
+quarter-target reserve protection. Known but uninstalled technologies are
+considered for deployment before further research. The catalog prerequisite
+is knowledge, not installation.
+
+Earth uses a sixfold ship research timescale (180 and 360 research days),
+spending 2 kg material per active day. Mars uses a twelvefold timescale
+(360 and 720 days), spending 1 kg per day. These budgets and timescales are
+provisional scenario design. Station installation requires five times the
+ship's material installation cost plus parts equal to one quarter of the
+ship's installation cost, in grams. These finite stocks are removed into
+abstract station infrastructure. Precision fabrication increases station
+parts production by 25%; advanced recycling reduces resident water demand
+by 3% (after any emergency conservation). The effect begins on the next day
+after installation. Station production remains exogenous; station research
+does not yet model power, named scientists, skill loss or equipment wear.
+
+Local technology licensing requires docking, a ship research archive, a
+station research archive, prerequisite knowledge at the receiving party,
+a funded treasury and a recipient that does not already know the technology.
+The station refuses licenses during a confidence emergency or ship reputation
+at -20 or lower, and only buys ship knowledge at nonnegative reputation.
+The price to buy precision fabrication is 15,000 credits, or 30,000 for
+advanced recycling; a station pays 10,000 or 20,000 respectively. The same
+atomic command updates both treasuries and the knowledge records. Licensing
+preserves partial locally completed research rather than fabricating research
+days. It transfers only knowledge, not installed equipment; both recipients
+must separately fund deployment. Research in progress on a newly licensed
+ship technology is released. The source knowledge is retained and can be
+licensed to other eligible settlements. No remote trading or repeated sale
+to an already knowledgeable recipient is permitted.
+
+License records include exact port, technology, direction, time and price.
+Restore validates knowledge provenance, recipient uniqueness, chronological
+ordering, valid prices and source knowledge. A station cannot be the source
+of the ship's license if it obtained that same technology from the ship.
+Typed history links the ship and settlement technology arcs and distinguishes
+local discoveries from licensed knowledge. The campaign displays settlement
+progress and local license offers; the Narrative Director exposes eligible
+offers with real credit previews and revision-bound choices. The regression
+suite exercises divergent rates, stock consumption, deployment, two years
+of independent research, licensing in both directions, credit conservation,
+political refusal, persistence and archive evidence. The production campaign
+smoke buys Earth knowledge and reloads it.
+
+This is independent aggregate research and player-mediated knowledge exchange,
+not autonomous station-to-station diplomacy, patent monopolies, a technology
+market simulation, or a physical research/production model. Installed station
+capabilities do not regress as ship capabilities do; station demographic and
+equipment models are still aggregate. All time advances on the shared clock.
