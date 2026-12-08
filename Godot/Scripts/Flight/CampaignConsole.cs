@@ -630,7 +630,10 @@ public partial class CampaignConsole : Control
                 !narrativeArcs.Single(a => a.Id == "fleet:" + vessel.Id).Milestones.Any(m => m.Text.Contains("FreightDelivered")))
                 throw new InvalidOperationException("Independent freight continuity or presentation failed.");
             navigation = CampaignScenario.Create();
-            Core.AdvanceTo(600 * SimulationCore.SecondsPerDay);
+            // Construction competes for the same skilled labor as research.
+            // Colonization need not occur by the old fixed day-600 deadline.
+            for (int day = 30; day <= 1200 && Core.Snapshot().Campaign!.Frontier!.Expedition == null; day += 30)
+                Core.AdvanceTo(day * SimulationCore.SecondsPerDay);
             var expedition = Core.Snapshot().Campaign!.Frontier!.Expedition ??
                 throw new InvalidOperationException("No frontier expedition commissioned in production campaign.");
             if (Core.Snapshot().Campaign!.Settlements.Length != 2)
@@ -651,7 +654,8 @@ public partial class CampaignConsole : Control
                 residents.Industry!.Population != expedition.Settlers ||
                 SimulationCore.SkilledPopulation(residents) != 1 ||
                 sponsor.Demographics.Emigrants != expedition.Settlers ||
-                !settlements.Text.Contains("Demographics:") ||
+                !settlements.Text.Contains("Demographics:") || !settlements.Text.Contains("Public works:") || residents.Works == null ||
+                !narrativeArcs.Any(a => a.Id == "works:ceres") ||
                 !narrativeArcs.Any(a => a.Id == "population:ceres"))
                 throw new InvalidOperationException("Demographic frontier integration failed.");
             var frontierRoute = navigation.Preview("ceres");
