@@ -12,6 +12,9 @@ public partial class CampaignConsole : Control
     private Label overview = null!, market = null!, route = null!, history = null!, error = null!, crew = null!;
     private OptionButton destination = null!, commodity = null!, parent = null!;
     private SpinBox quantity = null!;
+    private OptionButton researchChoice = null!, researcherChoice = null!;
+    private Label researchStatus = null!;
+    private string[] researchers = Array.Empty<string>();
     private VBoxContainer directorPanel = null!;
     private OptionButton arcChoice = null!;
     private Label arcDetail = null!;
@@ -106,6 +109,17 @@ public partial class CampaignConsole : Control
         content.AddChild(modules);
         foreach (var module in Enum.GetValues<Infrastructure>())
             Button(modules, "Build " + module, () => Core.BuildInfrastructure(module));
+        content.AddChild(new Label { Text = "RESEARCH AND TECHNOLOGY" });
+        Button(content, "Build laboratory / 50 kg material", () => Core.BuildLaboratory());
+        researchChoice = new OptionButton();
+        foreach (var tech in Enum.GetValues<Technology>()) researchChoice.AddItem(tech.ToString(), (int)tech);
+        content.AddChild(researchChoice);
+        researcherChoice = new OptionButton();
+        content.AddChild(researcherChoice);
+        Button(content, "Assign research project", AssignResearch);
+        Button(content, "Pause research", () => Core.PauseResearch());
+        Button(content, "Install selected discovery", () => Core.InstallTechnology((Technology)researchChoice.GetSelectedId()));
+        researchStatus = Output(content);
         content.AddChild(new Label { Text = "CREW / FAMILY" });
         crew = Output(content);
         parent = new OptionButton();
@@ -326,6 +340,46 @@ public partial class CampaignConsole : Control
         childName.Text = "";
     }
 
+    private void AssignResearch()
+    {
+        if (researcherChoice.Selected < 0 || researcherChoice.Selected >= researchers.Length)
+            throw new InvalidOperationException("Choose a qualified adult researcher.");
+        Core.StartResearch((Technology)researchChoice.GetSelectedId(), researchers[researcherChoice.Selected]);
+    }
+
+    private void RefreshResearch(WorldState s)
+    {
+        string? previous = researcherChoice.Selected >= 0 && researcherChoice.Selected < researchers.Length
+            ? researchers[researcherChoice.Selected] : null;
+        researchers = s.Crew.Where(p => p.LifeStage == LifeStage.Adult && p.EngineeringSkill >= 60)
+            .Select(p => p.Id).ToArray();
+        researcherChoice.Clear();
+        foreach (var id in researchers)
+        {
+            var p = s.Crew.Single(p => p.Id == id);
+            researcherChoice.AddItem($"{p.Name} | Skill {p.EngineeringSkill} | Fatigue {p.Fatigue}");
+        }
+        if (researchers.Length > 0)
+            researcherChoice.Select(Math.Max(0, Array.IndexOf(researchers, previous)));
+        if (s.Research is not { } r)
+        {
+            researchStatus.Text = "Research unavailable in this legacy campaign.";
+            return;
+        }
+        var report = Core.ResearchForecast();
+        researchStatus.Text = $"Laboratory: {(r.LaboratoryBuilt ? "Built" : "Required")} | {report.Status} | Assigned: {report.ResearcherId ?? "none"} | Research power {report.AllocatedWatts} W";
+        foreach (var entry in r.Knowledge)
+        {
+            var spec = SimulationCore.ResearchSpecification(entry.Technology);
+            researchStatus.Text += FormattableString.Invariant(
+                $"\n{entry.Technology}: {entry.ResearchSeconds / 86400.0:F1}/{spec.RequiredDays} research days | {spec.MaterialGramsPerDay} g/day | Install {spec.InstallationGrams / 1000} kg");
+            if (spec.Prerequisite is Technology prerequisite) researchStatus.Text += $" | Requires {prerequisite}";
+            if (entry.DiscoveredSecond != null) researchStatus.Text += " | Discovered";
+            if (entry.InstalledSecond != null) researchStatus.Text += SimulationCore.TechnologyOperational(s, entry.Technology)
+                ? " | Operational" : " | Installed / capability suspended";
+        }
+    }
+
     private void Refresh()
     {
         var s = Core.Snapshot();
@@ -351,6 +405,7 @@ public partial class CampaignConsole : Control
         market.Text = c.Docked ? $"Treasury: {port.Credits} credits\n" + string.Join("\n", Enum.GetValues<Cargo>().Select(k =>
             $"{k}: {port.Stock.Get(k) / 1000.0:F1} kg available | Buy {Core.QuoteMarket(k, true)} / Sell {Core.QuoteMarket(k, false)} CR/kg")) : "Market unavailable until docking.";
         RefreshSettlements(s);
+        RefreshResearch(s);
         RefreshDirector();
         RefreshArcs();
         crew.Text = $"Residents {s.Crew.Count(p => p.IsAlive)}/{s.LifeCycles!.PopulationCapacity}\n" +
@@ -377,7 +432,7 @@ public partial class CampaignConsole : Control
                 or HistoryKind.SettlementRecovery or HistoryKind.ContractAccepted or HistoryKind.ContractDelivered or HistoryKind.ContractExpired
                 or HistoryKind.SettlementPolicyChanged or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered
                 or HistoryKind.DiplomaticRelationsChanged or HistoryKind.ShipReputationChanged or HistoryKind.DirectorDecision
-                or HistoryKind.AssociationFormed or HistoryKind.AssociationPetitionResponded or HistoryKind.AssociationPetitionOutcome or HistoryKind.AssociationEnded or HistoryKind.CharterBallotOpened or HistoryKind.CharterBallotResolved or HistoryKind.CharterRestEnforced or HistoryKind.CharterRationsEnforced).TakeLast(24).Select(h =>
+                or HistoryKind.AssociationFormed or HistoryKind.AssociationPetitionResponded or HistoryKind.AssociationPetitionOutcome or HistoryKind.AssociationEnded or HistoryKind.CharterBallotOpened or HistoryKind.CharterBallotResolved or HistoryKind.CharterRestEnforced or HistoryKind.CharterRationsEnforced or HistoryKind.LaboratoryBuilt or HistoryKind.ResearchAssigned or HistoryKind.ResearchPaused or HistoryKind.TechnologyDiscovered or HistoryKind.TechnologyInstalled).TakeLast(24).Select(h =>
                     $"Day {h.Second / 86400.0:F1} | {h.Kind}: {h.Detail}"));
     }
 
@@ -472,6 +527,19 @@ public partial class CampaignConsole : Control
             try { Core.SetRations(RationPolicy.Reduced); }
             catch (InvalidOperationException) { prohibited = true; }
             if (!prohibited) throw new InvalidOperationException("Charter did not bind captain.");
+            navigation = CampaignScenario.Create();
+            Core.OrderMaintenance("b");
+            Core.BuildLaboratory();
+            Core.StartResearch(Technology.PrecisionFabrication, "a");
+            Core.AdvanceTo(15 * SimulationCore.SecondsPerDay);
+            Core.Save(path);
+            navigation = new CampaignNavigation(SimulationCore.Load(path));
+            Core.AdvanceTo(30 * SimulationCore.SecondsPerDay);
+            Core.InstallTechnology(Technology.PrecisionFabrication);
+            Refresh();
+            if (!SimulationCore.TechnologyOperational(Core.Snapshot(), Technology.PrecisionFabrication) ||
+                !researchStatus.Text.Contains("Operational"))
+                throw new InvalidOperationException("Research continuity or presentation failed.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
