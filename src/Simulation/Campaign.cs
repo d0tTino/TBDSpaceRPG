@@ -24,16 +24,16 @@ public sealed record CargoStock(long Food, long Water, long Propellant, long Pre
 
 // Station quantities are whole grams; ship quantities retain fractional gram-seconds.
 public sealed record Settlement(string Id, string Name, double RadiusKm, double EpochAngle,
-    CargoStock Stock, CargoStock CreditsPerKg, long Credits, SettlementIndustry? Industry = null, SettlementGovernance? Governance = null);
+    CargoStock Stock, CargoStock CreditsPerKg, long Credits, SettlementIndustry? Industry = null, SettlementGovernance? Governance = null, SettlementResearch? Research = null);
 public sealed record CampaignState(string PortId, bool Docked, long Credits, long DryMassGrams,
     long FuelCapacityGrams, long MaximumWetMassGrams, double SpecificImpulseSeconds,
-    Settlement[] Settlements, DeliveryContract[]? Contracts = null, DiplomaticRelation[]? Relations = null);
+    Settlement[] Settlements, DeliveryContract[]? Contracts = null, DiplomaticRelation[]? Relations = null, TechnologyLicense[]? Licenses = null);
 public sealed partial class SimulationCore
 {
     public const double SolarMu = 132712440018.0;
 
     private static CampaignState? CloneCampaign(CampaignState? campaign) =>
-        campaign == null ? null : campaign with { Settlements = campaign.Settlements.ToArray(), Contracts = campaign.Contracts?.ToArray(), Relations = campaign.Relations?.ToArray() };
+        campaign == null ? null : campaign with { Settlements = campaign.Settlements.Select(CloneSettlement).ToArray(), Licenses = campaign.Licenses?.ToArray(), Contracts = campaign.Contracts?.ToArray(), Relations = campaign.Relations?.ToArray() };
 
     public void EnableCampaign(string startPort, long credits, long dryMassGrams, long fuelCapacityGrams,
         long maximumWetMassGrams, double specificImpulseSeconds, Settlement[] settlements)
@@ -42,7 +42,7 @@ public sealed partial class SimulationCore
             throw new InvalidOperationException("Start a campaign from a fresh economy with no scheduled voyage.");
         ArgumentNullException.ThrowIfNull(settlements);
         var campaign = new CampaignState(startPort, true, credits, dryMassGrams, fuelCapacityGrams,
-            maximumWetMassGrams, specificImpulseSeconds, settlements.ToArray());
+            maximumWetMassGrams, specificImpulseSeconds, settlements.Select(CloneSettlement).ToArray());
         var candidate = state with { Campaign = campaign };
         ValidateCampaign(candidate);
         state = candidate;
@@ -157,6 +157,7 @@ public sealed partial class SimulationCore
                 Enum.GetValues<Cargo>().Any(k => p.Stock.Get(k) < 0 || p.CreditsPerKg.Get(k) <= 0))
                 throw new InvalidDataException("Invalid settlement.");
             ValidateIndustry(p, s.Second);
+            ValidateStationResearch(p, s.Second);
         }
         if (c.Settlements.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != c.Settlements.Length ||
             c.Settlements.Select(p => p.RadiusKm).Distinct().Count() != c.Settlements.Length ||
@@ -164,6 +165,7 @@ public sealed partial class SimulationCore
             throw new InvalidDataException("Invalid campaign port or cargo mass.");
         ValidateContracts(c, s.Second);
         ValidateGovernance(c, s.Second);
+        ValidateTechnologyLicenses(s);
         if (s.Voyage == null)
         {
             if (!c.Docked || s.Stage != VoyageStage.Idle) throw new InvalidDataException("Invalid initial docking state.");
