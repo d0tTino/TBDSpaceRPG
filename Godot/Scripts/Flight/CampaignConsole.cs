@@ -14,6 +14,8 @@ public partial class CampaignConsole : Control
     private SpinBox quantity = null!;
     private OptionButton researchChoice = null!, researcherChoice = null!;
     private Label researchStatus = null!;
+    private OptionButton licenseChoice = null!;
+    private LicenseOffer[] licenseOffers = Array.Empty<LicenseOffer>();
     private string[] researchers = Array.Empty<string>();
     private VBoxContainer directorPanel = null!;
     private OptionButton arcChoice = null!;
@@ -120,6 +122,10 @@ public partial class CampaignConsole : Control
         Button(content, "Pause research", () => Core.PauseResearch());
         Button(content, "Install selected discovery", () => Core.InstallTechnology((Technology)researchChoice.GetSelectedId()));
         researchStatus = Output(content);
+        content.AddChild(new Label { Text = "LOCAL TECHNOLOGY LICENSING" });
+        licenseChoice = new OptionButton();
+        content.AddChild(licenseChoice);
+        Button(content, "Execute selected knowledge license", ExecuteLicense);
         content.AddChild(new Label { Text = "CREW / FAMILY" });
         crew = Output(content);
         parent = new OptionButton();
@@ -305,6 +311,9 @@ public partial class CampaignConsole : Control
             string civic = p.Governance is { } g
                 ? $"\n{g.Charter} | {g.Policy} | Public confidence {g.Confidence}/100{(g.ConfidenceEmergency ? " (crisis)" : "")} | Ship reputation {g.ShipReputation:+0;-0;0}"
                 : "";
+            if (p.Research is { } research)
+                civic += "\nTechnology: " + string.Join(" | ", research.Knowledge.Select(k =>
+                    $"{k.Technology}: {(k.InstalledSecond != null ? "Installed" : k.KnownSecond != null ? "Known" : k.ResearchDays + "/" + SimulationCore.ResearchSpecification(k.Technology).RequiredDays * research.ResearchScale + " days")}"));
             return $"{p.Name} | Population {i.Population} | {i.DaysOperated} operating days | Treasury {p.Credits}\n" +
                 $"Unmet demand today: {(shortages.Length == 0 ? "none" : shortages)}\n{stock}{civic}";
         }));
@@ -340,6 +349,14 @@ public partial class CampaignConsole : Control
         childName.Text = "";
     }
 
+    private void ExecuteLicense()
+    {
+        if (licenseChoice.Selected < 0 || licenseChoice.Selected >= licenseOffers.Length)
+            throw new InvalidOperationException("Choose an eligible local license.");
+        var offer = licenseOffers[licenseChoice.Selected];
+        Core.LicenseTechnology(offer.Technology, offer.ShipPurchases);
+    }
+
     private void AssignResearch()
     {
         if (researcherChoice.Selected < 0 || researcherChoice.Selected >= researchers.Length)
@@ -366,6 +383,11 @@ public partial class CampaignConsole : Control
             researchStatus.Text = "Research unavailable in this legacy campaign.";
             return;
         }
+        licenseOffers = Core.TechnologyLicenseOffers();
+        licenseChoice.Clear();
+        foreach (var offer in licenseOffers)
+            licenseChoice.AddItem($"{(offer.ShipPurchases ? "Buy" : "Sell")} {offer.Technology} | {offer.Credits} CR");
+        if (licenseOffers.Length == 0) licenseChoice.AddItem("No eligible local license");
         var report = Core.ResearchForecast();
         researchStatus.Text = $"Laboratory: {(r.LaboratoryBuilt ? "Built" : "Required")} | {report.Status} | Assigned: {report.ResearcherId ?? "none"} | Research power {report.AllocatedWatts} W";
         foreach (var entry in r.Knowledge)
@@ -374,7 +396,7 @@ public partial class CampaignConsole : Control
             researchStatus.Text += FormattableString.Invariant(
                 $"\n{entry.Technology}: {entry.ResearchSeconds / 86400.0:F1}/{spec.RequiredDays} research days | {spec.MaterialGramsPerDay} g/day | Install {spec.InstallationGrams / 1000} kg");
             if (spec.Prerequisite is Technology prerequisite) researchStatus.Text += $" | Requires {prerequisite}";
-            if (entry.DiscoveredSecond != null) researchStatus.Text += " | Discovered";
+            if (entry.DiscoveredSecond != null) researchStatus.Text += entry.LicensedFrom == null ? " | Discovered" : " | Licensed from " + entry.LicensedFrom;
             if (entry.InstalledSecond != null) researchStatus.Text += SimulationCore.TechnologyOperational(s, entry.Technology)
                 ? " | Operational" : " | Installed / capability suspended";
         }
@@ -540,6 +562,18 @@ public partial class CampaignConsole : Control
             if (!SimulationCore.TechnologyOperational(Core.Snapshot(), Technology.PrecisionFabrication) ||
                 !researchStatus.Text.Contains("Operational"))
                 throw new InvalidOperationException("Research continuity or presentation failed.");
+            navigation = CampaignScenario.Create();
+            Core.AdvanceTo(180 * SimulationCore.SecondsPerDay);
+            var stationDiscovery = Core.Snapshot().Campaign!.Settlements.Single(p => p.Id == "earth").Research!.Knowledge[0];
+            if (stationDiscovery.KnownSecond == null) throw new InvalidOperationException("Autonomous station research failed.");
+            Core.LicenseTechnology(Technology.PrecisionFabrication, true);
+            Core.Save(path);
+            navigation = new CampaignNavigation(SimulationCore.Load(path));
+            Refresh();
+            if (Core.Snapshot().Research!.Knowledge[0].LicensedFrom != "earth" ||
+                !researchStatus.Text.Contains("Licensed from earth") ||
+                !narrativeArcs.Any(a => a.Id == "station-tech:earth:PrecisionFabrication"))
+                throw new InvalidOperationException("Technology exchange presentation or persistence failed.");
             GD.Print("CAMPAIGN_SMOKE_PASSED");
             GetTree().Quit(0);
         }
