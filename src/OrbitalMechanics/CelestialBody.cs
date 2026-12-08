@@ -6,10 +6,10 @@ namespace OrbitalMechanics
     /// Represents a celestial body with mass and initial orbit data.
     /// This component is intended to work with a future orbital mechanics plugin.
     /// </summary>
-    public class CelestialBody : Node3D
+    public partial class CelestialBody : Node3D
     {
         [Export] private double mass = 1e12;
-        [Export] private OrbitData initialOrbit;
+        private OrbitData initialOrbit = new OrbitData();
 
         public double Mass => mass;
         public OrbitData InitialOrbit => initialOrbit;
