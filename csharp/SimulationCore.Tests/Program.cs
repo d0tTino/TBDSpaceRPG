@@ -494,4 +494,63 @@ Check(expired.Campaign.Settlements[0].Industry!.DaysOperated == 730, "two years 
 Reject<InvalidDataException>(() => SimulationCore.Restore(expired with {
     Campaign = expired.Campaign with { Contracts = new[] { expired.Campaign.Contracts.Single() with { Status = ContractStatus.Accepted } } }
 }), "invalid expired contract rejected");
+// Civic institutions respond to the actual economy and the ship's actions.
+SimulationCore GovernedMarkets()
+{
+    var result = LivingMarkets();
+    result.EnableSettlementGovernance("earth", CivicCharter.CooperativeCouncil);
+    result.EnableSettlementGovernance("mars", CivicCharter.IndustrialDirectorate);
+    return result;
+}
+var politics = GovernedMarkets();
+Check(politics.Snapshot().Campaign!.Relations!.Single().Standing == 0, "initial bilateral diplomacy");
+politics.TradeCargo(Cargo.Water, 4000);
+var reliefId = politics.AcceptDelivery("mars", Cargo.Water);
+politics.AdvanceTo(30 * Day);
+var month = politics.Snapshot();
+Check(month.Campaign!.Settlements[1].Governance!.Policy == CivicPolicy.EmergencyConservation, "persistent scarcity triggers conservation");
+Check(month.Campaign.Settlements[1].Governance!.Confidence == 66, "shortage lowers public confidence");
+Check(month.Campaign.Settlements[0].Governance!.Confidence == 79, "stable economy improves confidence");
+Check(month.History.Count(h => h.Kind == HistoryKind.SettlementPolicyChanged) == 1, "policy transition recorded");
+long unmetBefore = month.Campaign.Settlements[1].Industry!.UnmetDemand.Water;
+politics.AdvanceTo(31 * Day);
+Check(politics.Snapshot().Campaign!.Settlements[1].Industry!.UnmetDemand.Water - unmetBefore == 6000,
+    "conservation reduces resident water demand");
+var politicsClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(politics))!);
+politics.AdvanceTo(270 * Day);
+for (long t = 31 * Day + 13 * Day + 131; t < 270 * Day; t += 13 * Day + 131) politicsClone.AdvanceTo(t);
+politicsClone.AdvanceTo(270 * Day);
+Check(Canonical(politics) == Canonical(politicsClone), "politics partition and save invariance");
+var crisis = politics.Snapshot();
+Check(crisis.Campaign!.Settlements[1].Governance!.ConfidenceEmergency, "confidence crisis reached");
+Check(crisis.History.Count(h => h.Kind == HistoryKind.ConfidenceCrisis) == 1, "confidence crisis transition once");
+Check(SimulationCore.RelationStatus(crisis.Campaign.Relations!.Single().Standing) == DiplomaticStatus.Strained, "resource imbalance strains relations");
+var politicalLeg = transfer with { WetMassGrams = (long)Math.Ceiling(SimulationCore.CampaignWetMass(crisis)) };
+politics.ScheduleVoyage("mars", 0, Day, 0, 0, politicalLeg);
+politics.AdvanceTo(271 * Day);
+politics.DockAtArrival();
+Check(politics.QuoteMarket(Cargo.Water, true) == 3, "strained relation affects purchase quote");
+politics.DeliverContract(reliefId);
+Check(politics.Snapshot().Campaign!.Settlements[1].Governance!.ShipReputation == 10, "delivery builds ship reputation");
+Check(politics.Snapshot().History.Any(h => h.Kind == HistoryKind.ShipReputationChanged), "reputation history");
+politics.TradeCargo(Cargo.Water, -7000);
+politics.AdvanceTo(300 * Day);
+Check(politics.Snapshot().Campaign!.Settlements[1].Governance!.Policy == CivicPolicy.Normal, "healthy reserves end emergency policy");
+politics.AdvanceTo(780 * Day);
+var recoveredPolitics = politics.Snapshot();
+Check(recoveredPolitics.Second == 780 * Day, "long civic recovery scenario completes");
+Check(!recoveredPolitics.Campaign!.Settlements[1].Governance!.ConfidenceEmergency, "sustained recovery restores legitimacy");
+Check(recoveredPolitics.History.Any(h => h.Kind == HistoryKind.ConfidenceRecovered), "confidence recovery recorded");
+Check(recoveredPolitics.Campaign.Relations!.Single().Standing > crisis.Campaign.Relations.Single().Standing, "relations recover with healthy reserves");
+var missed = GovernedMarkets();
+missed.AcceptDelivery("mars", Cargo.Water);
+missed.AdvanceTo(730 * Day);
+Check(missed.Snapshot().Campaign!.Settlements[1].Governance!.ShipReputation == -8, "expired contract damages reputation");
+var invalidPolitics = politics.Snapshot();
+Reject<InvalidDataException>(() => SimulationCore.Restore(invalidPolitics with {
+    Campaign = invalidPolitics.Campaign! with { Relations = new[] { new DiplomaticRelation("mars", "earth", 0) } }
+}), "invalid diplomatic pair rejected");
+var politicsSnapshot = politics.Snapshot();
+politicsSnapshot.Campaign!.Relations![0] = new DiplomaticRelation("earth", "mars", -100);
+Check(politics.Snapshot().Campaign!.Relations![0].Standing != -100, "diplomatic snapshot isolated");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
