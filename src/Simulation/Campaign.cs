@@ -130,7 +130,8 @@ public sealed partial class SimulationCore
         RecheckEconomyShortage();
         Record(delivery == null ? HistoryKind.CargoTraded : HistoryKind.ContractDelivered,
             $"{port.Id}: {cargo} {kilograms:+0;-0} kg, credits {(-price):+0;-0;0}" +
-            (delivery == null ? "" : $"; contract={delivery.Id}"));
+            (delivery == null ? "" : $"; contract={delivery.Id}"),
+            new HistorySubjects(PortId: port.Id, ContractId: delivery?.Id));
         if (delivery != null && port.Governance is { } prior)
         {
             int updated = state.Campaign!.Settlements[i].Governance!.ShipReputation;
