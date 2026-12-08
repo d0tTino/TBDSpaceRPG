@@ -32,22 +32,22 @@ if (-not $pidFiles) {
 
 foreach ($file in $pidFiles) {
     try {
-        $pid = Get-Content -Path $file.FullName | Select-Object -First 1
-        if ($pid) {
-            $process = Get-Process -Id $pid -ErrorAction SilentlyContinue
+        $serverPid = Get-Content -Path $file.FullName | Select-Object -First 1
+        if ($serverPid) {
+            $process = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
             if ($process) {
-                Write-Host "Stopping $($file.BaseName) (PID: $pid)..." -ForegroundColor Yellow
-                Stop-Process -Id $pid -ErrorAction SilentlyContinue
-                if (Get-Process -Id $pid -ErrorAction SilentlyContinue) {
+                Write-Host "Stopping $($file.BaseName) (PID: $serverPid)..." -ForegroundColor Yellow
+                Stop-Process -Id $serverPid -ErrorAction SilentlyContinue
+                if (Get-Process -Id $serverPid -ErrorAction SilentlyContinue) {
                     Start-Sleep -Seconds 3
-                    if (Get-Process -Id $pid -ErrorAction SilentlyContinue) {
-                        Write-Host "Forcing termination of PID $pid" -ForegroundColor Red
-                        Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
+                    if (Get-Process -Id $serverPid -ErrorAction SilentlyContinue) {
+                        Write-Host "Forcing termination of PID $serverPid" -ForegroundColor Red
+                        Stop-Process -Id $serverPid -Force -ErrorAction SilentlyContinue
                     }
                 }
                 Write-Host "Stopped $($file.BaseName)" -ForegroundColor Green
             } else {
-                Write-Host "Process with PID $pid not running" -ForegroundColor Yellow
+                Write-Host "Process with PID $serverPid not running" -ForegroundColor Yellow
             }
         }
     } catch {
