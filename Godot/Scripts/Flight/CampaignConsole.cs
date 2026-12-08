@@ -311,6 +311,9 @@ public partial class CampaignConsole : Control
             string civic = p.Governance is { } g
                 ? $"\n{g.Charter} | {g.Policy} | Public confidence {g.Confidence}/100{(g.ConfidenceEmergency ? " (crisis)" : "")} | Ship reputation {g.ShipReputation:+0;-0;0}"
                 : "";
+            if (p.Demographics is { } demo)
+                civic += $"\nDemographics: housing {i.Population}/{demo.HousingCapacity} | Working adults {SimulationCore.WorkingPopulation(p)} | Skilled {SimulationCore.SkilledPopulation(p)} | Births {demo.Births} | Deaths {demo.Deaths} | Emigrants {demo.Emigrants}" +
+                    $" | Age cohorts: {string.Join(", ", demo.Cohorts.Select(x => $"{x.Age}: {x.Count}"))}";
             if (p.Research is { } research)
                 civic += "\nTechnology: " + string.Join(" | ", research.Knowledge.Select(k =>
                     $"{k.Technology}: {(k.InstalledSecond != null ? "Installed" : k.KnownSecond != null ? "Known" : k.ResearchDays + "/" + SimulationCore.ResearchSpecification(k.Technology).RequiredDays * research.ResearchScale + " days")}"));
