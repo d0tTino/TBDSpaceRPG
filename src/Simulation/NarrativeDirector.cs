@@ -194,6 +194,17 @@ public sealed partial class SimulationCore
                 "Another vessel is carrying actual supplies. Its shipment is not yet in destination stock; expected incoming cargo reduces new delivery offers.",
                 new[] { proof });
         }
+        foreach (var firm in s.Campaign?.Enterprises ?? Array.Empty<FreightEnterprise>())
+        {
+            var ships = s.Campaign!.Freight!.Where(v => v.OwnerPort == firm.HomePort).ToArray();
+            if (!ships.Any(v => v.Stage is FreightStage.Mothballed or FreightStage.Retired) &&
+                !(ships.Any(v => v.Stage == FreightStage.Docked) && firm.Credits < EnterpriseBerthFee)) continue;
+            string id = "enterprise:" + firm.HomePort;
+            var proof = Fact(id, Invariant($"{firm.HomePort}: cash {firm.Credits} CR; mothballed hulls {ships.Count(v => v.Stage == FreightStage.Mothballed)}; liquidated hulls {ships.Count(v => v.Stage == FreightStage.Retired)}; delivered revenue {firm.Revenue} CR."));
+            Add(id, 58, "Commercial fleet distress",
+                "The enterprise has experienced an unfunded berth obligation or hull disposal. Review its current cash, fleet status and historical records; previous liquidations do not establish current insolvency.",
+                new[] { proof });
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -280,6 +291,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("enterprise:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("fleet:", StringComparison.Ordinal))
                 return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("technology:", StringComparison.Ordinal))
