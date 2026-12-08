@@ -205,6 +205,14 @@ public sealed partial class SimulationCore
                 "The enterprise has experienced an unfunded berth obligation or hull disposal. Review its current cash, fleet status and historical records; previous liquidations do not establish current insolvency.",
                 new[] { proof });
         }
+        if (s.Campaign?.Frontier is { Expedition: not null, Stage: not ColonyStage.Founded } frontier)
+        {
+            var e = frontier.Expedition;
+            string id = "colony:" + frontier.Site.Id;
+            var remaining = ExpeditionRemaining(e, s.Second);
+            var proof = Fact(id, Invariant($"{frontier.Stage}; {e.Settlers} settlers from {e.SponsorPort}; {remaining.Food / 1000.0:F1} kg food, {remaining.Water / 1000.0:F1} kg water; arrival day {e.ArrivalSecond / 86400.0:F2}."));
+            Add(id, 80, "A new frontier expedition", "The expedition has been funded and provisioned. The destination will become a market and political settlement only at physical arrival.", new[] { proof });
+        }
         if (s.Campaign is { } campaign)
         {
             foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -291,6 +299,8 @@ public sealed partial class SimulationCore
         {
             if (e.Id == "crew:succession" && s.LifeCycles?.ChiefEngineerId is string chief)
                 return new[] { CrewArcId(chief) }.Where(arcById.ContainsKey).ToArray();
+            if (e.Id.StartsWith("colony:", StringComparison.Ordinal))
+                return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("enterprise:", StringComparison.Ordinal))
                 return arcById.ContainsKey(e.Id) ? new[] { e.Id } : Array.Empty<string>();
             if (e.Id.StartsWith("fleet:", StringComparison.Ordinal))
