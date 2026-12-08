@@ -1260,6 +1260,7 @@ SimulationCore CompanyMarkets(long capital = 100000, bool profitable = true)
 {
     var s = FreightMarkets().Snapshot();
     var p = s.Campaign!.Settlements[1];
+    s.Campaign.Settlements[0] = s.Campaign.Settlements[0] with { Stock = s.Campaign.Settlements[0].Stock with { Parts = 1100000 } };
     s.Campaign.Settlements[1] = p with { Industry = p.Industry! with {
         BasePrices = p.Industry.BasePrices with { Water = profitable ? 10 : 1 } } };
     if (!profitable)
@@ -1317,9 +1318,24 @@ var liquidation = distressedCompany.Snapshot();
 Check(liquidation.Campaign!.Freight!.Single().Stage == FreightStage.Retired &&
     liquidation.Campaign.Enterprises!.Single(f => f.HomePort == "earth").LiquidationProceeds > 0, "unfunded berth obligation triggers funded liquidation");
 Check(AllMoney(liquidation) == totalMoney, "liquidation conserves credits");
-Check(liquidation.Campaign.Settlements[0].Stock.Material == 9500000 && liquidation.Campaign.Settlements[0].Stock.Parts == 750000, "salvage restores only part of original build stock");
+Check(liquidation.Campaign.Settlements[0].Stock.Material == 9500000 && liquidation.Campaign.Settlements[0].Stock.Parts == 850000, "salvage restores only part of original build stock");
 Check(distressedCompany.GetNarrativeArcs().Single(a => a.Id == "fleet:freight-earth").Status == NarrativeArcStatus.Completed, "liquidated hull retains completed history");
 var corruptFirm = commercialArrival with { Campaign = commercialArrival.Campaign! with {
     Enterprises = commercialArrival.Campaign.Enterprises!.Select(f => f with { Credits = f.Credits + 1 }).ToArray() } };
 Reject<InvalidDataException>(() => SimulationCore.Restore(corruptFirm), "unreconciled company balance rejected");
+var mothballMarket = CompanyMarkets(exactConstruction);
+mothballMarket.AdvanceTo(29 * Day);
+var packedSalvage = mothballMarket.Snapshot();
+var host = packedSalvage.Campaign!.Settlements[0];
+packedSalvage.Campaign.Settlements[0] = host with { Stock = host.Stock with { Material = host.Industry!.Capacity.Material } };
+var mothballedCompany = SimulationCore.Restore(packedSalvage);
+mothballedCompany.AdvanceTo(30 * Day);
+Check(mothballedCompany.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.Mothballed, "unfunded berth with no salvage storage mothballs vessel");
+Check(AllMoney(mothballedCompany.Snapshot()) == totalMoney, "mothballing creates no funds");
+var reopenedSalvage = mothballedCompany.Snapshot();
+host = reopenedSalvage.Campaign!.Settlements[0];
+reopenedSalvage.Campaign.Settlements[0] = host with { Stock = host.Stock with { Material = host.Industry!.Capacity.Material - SimulationCore.FreightBuildMaterialGrams } };
+var salvageRetry = SimulationCore.Restore(reopenedSalvage);
+salvageRetry.AdvanceTo(60 * Day);
+Check(salvageRetry.Snapshot().Campaign!.Freight!.Single().Stage == FreightStage.Retired, "mothballed hull retries funded liquidation");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
