@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace SpaceRpg.Simulation;
 
-public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory, EnterpriseHistory, ColonyHistory, DemographicHistory }
+public enum NarrativeArcKind { CrewLife, Delivery, CivicCrisis, CrewAssociation, CharterBallot, TechnologyDevelopment, FreightHistory, EnterpriseHistory, ColonyHistory, DemographicHistory, PublicWorksHistory }
 public enum NarrativeArcStatus { Developing, Completed, Failed }
 public sealed record ArcMilestone(string Id, long Second, long? Sequence, string Text);
 public sealed record NarrativeArc(string Id, NarrativeArcKind Kind, NarrativeArcStatus Status,
@@ -44,6 +44,11 @@ public sealed partial class SimulationCore
             HistoryKind.MentorAssigned => crewOnly && Crew(x.CrewId) && Crew(x.OtherCrewId) && x.CrewId != x.OtherCrewId,
             HistoryKind.EngineeringSuccession => crewOnly && (x.CrewId == null || Crew(x.CrewId)) &&
                 (x.OtherCrewId == null || Crew(x.OtherCrewId)) && x.CrewId != x.OtherCrewId,
+            HistoryKind.PublicWorksEnabled or HistoryKind.PublicWorkStarted or HistoryKind.PublicWorkCompleted =>
+                portOnly && x.ContractId == null && x.BallotId == null && Port(x.PortId) &&
+                s.Campaign!.Settlements.Single(p => p.Id == x.PortId).Works is { } works && e.Second >= works.EnabledSecond &&
+                (e.Kind == HistoryKind.PublicWorksEnabled ? e.Second == works.EnabledSecond : works.Projects.Any(p =>
+                    e.Kind == HistoryKind.PublicWorkStarted ? p.StartedSecond == e.Second : p.CompletedSecond == e.Second)),
             HistoryKind.DemographicsEnabled or HistoryKind.SettlementBirths or HistoryKind.SettlementDeaths or HistoryKind.SettlementTraining or HistoryKind.SettlementDepopulated =>
                 portOnly && x.ContractId == null && x.BallotId == null && Port(x.PortId) &&
                 s.Campaign!.Settlements.Single(p => p.Id == x.PortId).Demographics is { } demo && e.Second >= demo.EnabledSecond,
@@ -298,6 +303,18 @@ public sealed partial class SimulationCore
                 $"Residents {port.Industry.Population}/{d.HousingCapacity}; working adults {WorkingPopulation(port)}; skilled {SkilledPopulation(port)}; births {d.Births}; deaths {d.Deaths}; emigrants {d.Emigrants}.",
                 tagged.Where(e => e.Subjects!.PortId == port.Id && e.Kind is HistoryKind.DemographicsEnabled or HistoryKind.SettlementBirths or HistoryKind.SettlementDeaths or HistoryKind.SettlementTraining or HistoryKind.SettlementDepopulated)
                     .Select(EventMilestone).ToArray(), Array.Empty<string>()));
+        }
+        foreach (var port in s.Campaign?.Settlements ?? Array.Empty<Settlement>())
+        {
+            if (port.Works is not { } w) continue;
+            var active = ActiveWork(port);
+            arcs.Add(new NarrativeArc("works:" + port.Id, NarrativeArcKind.PublicWorksHistory,
+                port.Industry!.Population == 0 ? NarrativeArcStatus.Failed : NarrativeArcStatus.Developing,
+                port.Name + ": public infrastructure",
+                $"Completed {w.Projects.Count(p => p.CompletedSecond != null)} projects; housing {port.Demographics!.HousingCapacity}; annual training capacity {AnnualTrainingCapacity(port)}; " +
+                (active == null ? "no active project" : $"{active.Kind} {active.DaysWorked}/{PublicWorkSpecification(active.Kind).Days} staffed days"),
+                tagged.Where(e => e.Subjects!.PortId == port.Id && e.Kind is HistoryKind.PublicWorksEnabled or HistoryKind.PublicWorkStarted or HistoryKind.PublicWorkCompleted)
+                    .Select(EventMilestone).ToArray(), new[] { "population:" + port.Id }));
         }
         return arcs.OrderBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
