@@ -146,6 +146,9 @@ public sealed partial class SimulationCore
                         (p.DeathSecond == null || p.DeathSecond > b.ClosesSecond))) ||
                 !b.Votes.Select(v => v.CrewId).SequenceEqual(b.Votes.Select(v => v.CrewId)
                     .Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal)) ||
+                !b.Votes.Select(v => v.CrewId).SequenceEqual(s.Crew.Where(p =>
+                    (decimal)b.ClosesSecond - p.BirthSecond >= s.LifeCycles!.AdultAge * (decimal)SecondsPerYear &&
+                    (p.DeathSecond == null || p.DeathSecond > b.ClosesSecond)).Select(p => p.Id).OrderBy(id => id, StringComparer.Ordinal)) ||
                 (b.Status == BallotStatus.Ratified) != (b.Votes.Count(v => v.Support) * 2 > b.Votes.Length))
                 throw new InvalidDataException("Invalid recorded ballot result.");
         }
