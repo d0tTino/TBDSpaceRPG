@@ -429,4 +429,69 @@ Check(Canonical(campaignRestored) == Canonical(campaignCore), "campaign snapshot
 Reject<InvalidDataException>(() => SimulationCore.Restore(campaignCore.Snapshot() with {
     Campaign = campaignCore.Snapshot().Campaign! with { PortId = "earth" }
 }), "invalid docking snapshot rejected");
+// Independent settlements change stock and issue funded requests.
+SimulationCore LivingMarkets()
+{
+    var result = Colony();
+    result.EnableCampaign("earth", 1000000, 20000000, 30000000, 150000000, 3000,
+        new[] { earth, mars with { Stock = mars.Stock with { Water = 1000 } } });
+    var zero = new CargoStock(0, 0, 0, 0, 0, 0);
+    var capacity = new CargoStock(100000000, 100000000, 300000000, 100000000, 100000000, 10000000);
+    var targets = new CargoStock(100000, 2000000, 1000000, 1000000, 1000000, 10000);
+    result.EnableSettlementIndustry("earth", 10, new CargoStock(11000, 20000, 1000, 0, 0, 0),
+        zero, capacity, targets);
+    result.EnableSettlementIndustry("mars", 10, new CargoStock(10000, 10000, 0, 0, 1000, 0),
+        zero, capacity, targets);
+    return result;
+}
+var markets = LivingMarkets();
+var marketStart = markets.Snapshot();
+Check(markets.DeliveryOffers().Any(o => o.PortId == "mars" && o.Cargo == Cargo.Water && o.Kilograms == 1000), "shortage creates delivery offer");
+Check(marketStart.Campaign!.Settlements[1].CreditsPerKg.Water == 2, "scarcity doubles base price");
+var contractId = markets.AcceptDelivery("mars", Cargo.Water);
+var accepted = markets.Snapshot();
+var contract = accepted.Campaign!.Contracts!.Single();
+Check(contract.Id == contractId && contract.RewardCredits == 3000, "contract terms locked");
+Check(accepted.Campaign.Settlements[1].Credits == mars.Credits - contract.RewardCredits, "reward escrow debited");
+Check(!markets.DeliveryOffers().Any(o => o.PortId == "mars" && o.Cargo == Cargo.Water), "duplicate active offer excluded");
+Reject<InvalidOperationException>(() => markets.DeliverContract(contractId), "cannot deliver remotely");
+markets.AdvanceTo(Day);
+var dayMarket = markets.Snapshot();
+Check(dayMarket.Campaign!.Settlements[0].Stock.Food == earth.Stock.Food + 1000, "remote production and consumption");
+Check(dayMarket.Campaign.Settlements[1].Stock.Water == 0, "stock bounded at zero");
+Check(dayMarket.Campaign.Settlements[1].Industry!.UnmetDemand.Water == 9000, "unmet demand recorded");
+Check(dayMarket.History.Any(h => h.Kind == HistoryKind.SettlementShortage && h.Detail == "mars: Water"), "shortage transition event");
+var marketClone = SimulationCore.Restore(JsonSerializer.Deserialize<WorldState>(Canonical(markets))!);
+markets.AdvanceTo(10 * Day);
+for (long t = Day + 17117; t < 10 * Day; t += 17117) marketClone.AdvanceTo(t);
+marketClone.AdvanceTo(10 * Day);
+Check(Canonical(markets) == Canonical(marketClone), "market partition and reload invariance");
+Check(markets.Snapshot().History.Count(h => h.Kind == HistoryKind.SettlementShortage && h.Detail == "mars: Water") == 1, "shortage not logged daily");
+var mt = transfer with { WetMassGrams = (long)Math.Ceiling(SimulationCore.CampaignWetMass(markets.Snapshot())) };
+markets.ScheduleVoyage("mars", 0, Day, 0, 0, mt);
+markets.AdvanceTo(11 * Day);
+markets.DockAtArrival();
+Reject<InvalidOperationException>(() => markets.TradeCargo(Cargo.Water, 1), "destination purchase cannot satisfy active contract");
+var beforeDelivery = markets.Snapshot();
+markets.DeliverContract(contractId);
+var delivered = markets.Snapshot();
+Check(delivered.Campaign!.Contracts!.Single().Status == ContractStatus.Delivered, "delivery completed");
+Check(delivered.Campaign.Credits == beforeDelivery.Campaign!.Credits + contract.RewardCredits, "escrow credited once");
+Check(delivered.Campaign.Settlements[1].Stock.Water == beforeDelivery.Campaign.Settlements[1].Stock.Water + 1000000, "delivery physically credits settlement");
+Check(delivered.WaterUnits == beforeDelivery.WaterUnits - 1000000 * Day, "delivery removes ship cargo");
+Reject<InvalidOperationException>(() => markets.DeliverContract(contractId), "no duplicate reward");
+markets.AdvanceTo(12 * Day);
+Check(markets.Snapshot().History.Any(h => h.Kind == HistoryKind.SettlementRecovery && h.Detail == "mars: Water"), "delivery resolves local deficit");
+Check(markets.Snapshot().Campaign!.Settlements[1].Industry!.DaysOperated == 12, "station operates during travel");
+var expiring = LivingMarkets();
+var expiredId = expiring.AcceptDelivery("mars", Cargo.Water);
+expiring.AdvanceTo(730 * Day);
+var expired = expiring.Snapshot();
+Check(expired.Campaign!.Contracts!.Single().Status == ContractStatus.Expired, "deadline expires contract");
+Check(expired.Campaign.Settlements[1].Credits == mars.Credits, "expired escrow refunded");
+Check(expired.History.Count(h => h.Kind == HistoryKind.ContractExpired && h.Detail == expiredId) == 1, "expiry event once");
+Check(expired.Campaign.Settlements[0].Industry!.DaysOperated == 730, "two years independent production");
+Reject<InvalidDataException>(() => SimulationCore.Restore(expired with {
+    Campaign = expired.Campaign with { Contracts = new[] { expired.Campaign.Contracts.Single() with { Status = ContractStatus.Accepted } } }
+}), "invalid expired contract rejected");
 Console.WriteLine($"Simulation Core: {passed} checks passed.");
