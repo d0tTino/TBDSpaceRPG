@@ -39,6 +39,10 @@ public sealed partial class SimulationCore
             Water = e.Supplies.Water - days * e.Settlers * 2000L };
     }
 
+    public static long ExpeditionFuelRemaining(FrontierState f) => f.Expedition is not { } e ? 0 :
+        f.Stage == ColonyStage.Waiting ? e.DepartureFuelGrams + e.ArrivalFuelGrams :
+        f.Stage == ColonyStage.InFlight ? e.ArrivalFuelGrams : 0;
+
     private static ColonyExpedition PlanColony(Settlement sponsor, FrontierSite site, long now)
     {
         var target = FrontierPort(site);
@@ -152,7 +156,7 @@ public sealed partial class SimulationCore
             f.Stage == ColonyStage.InFlight && (s.Second < e.DepartureSecond || s.Second >= e.ArrivalSecond) ||
             f.Stage == ColonyStage.Founded && (s.Second < e.ArrivalSecond || colony!.RadiusKm != f.Site.RadiusKm ||
                 colony.EpochAngle != f.Site.EpochAngle || colony.Industry == null ||
-                colony.Governance == null || colony.Research == null))
+                colony.Governance == null || colony.Research == null || colony.Industry.Population != e.Settlers))
             throw new InvalidDataException("Invalid colony expedition schedule or resources.");
     }
 }
