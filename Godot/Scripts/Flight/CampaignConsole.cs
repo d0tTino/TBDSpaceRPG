@@ -637,6 +637,16 @@ public partial class CampaignConsole : Control
                 !settlements.Text.Contains("FRONTIER") ||
                 !narrativeArcs.Any(a => a.Id == "colony:ceres" && a.Status == NarrativeArcStatus.Completed))
                 throw new InvalidOperationException("Frontier founding or navigation presentation failed.");
+            var founded = Core.Snapshot().Campaign!;
+            var residents = founded.Settlements.Single(p => p.Id == "ceres");
+            var sponsor = founded.Settlements.Single(p => p.Id == expedition.SponsorPort);
+            if (residents.Demographics == null || sponsor.Demographics == null ||
+                residents.Industry!.Population != expedition.Settlers ||
+                SimulationCore.SkilledPopulation(residents) != 1 ||
+                sponsor.Demographics.Emigrants != expedition.Settlers ||
+                !settlements.Text.Contains("Demographics:") ||
+                !narrativeArcs.Any(a => a.Id == "population:ceres"))
+                throw new InvalidOperationException("Demographic frontier integration failed.");
             var frontierRoute = navigation.Preview("ceres");
             if (frontierRoute.FlightDays <= 0)
                 throw new InvalidOperationException("New settlement is not navigable.");
