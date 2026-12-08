@@ -24,7 +24,7 @@ public sealed record CargoStock(long Food, long Water, long Propellant, long Pre
 
 // Station quantities are whole grams; ship quantities retain fractional gram-seconds.
 public sealed record Settlement(string Id, string Name, double RadiusKm, double EpochAngle,
-    CargoStock Stock, CargoStock CreditsPerKg, long Credits, SettlementIndustry? Industry = null, SettlementGovernance? Governance = null, SettlementResearch? Research = null, SettlementDemographics? Demographics = null);
+    CargoStock Stock, CargoStock CreditsPerKg, long Credits, SettlementIndustry? Industry = null, SettlementGovernance? Governance = null, SettlementResearch? Research = null, SettlementDemographics? Demographics = null, SettlementWorks? Works = null);
 public sealed record CampaignState(string PortId, bool Docked, long Credits, long DryMassGrams,
     long FuelCapacityGrams, long MaximumWetMassGrams, double SpecificImpulseSeconds,
     Settlement[] Settlements, DeliveryContract[]? Contracts = null, DiplomaticRelation[]? Relations = null, TechnologyLicense[]? Licenses = null, FreightVessel[]? Freight = null, FreightEnterprise[]? Enterprises = null, FrontierState? Frontier = null);
@@ -158,6 +158,7 @@ public sealed partial class SimulationCore
                 throw new InvalidDataException("Invalid settlement.");
             ValidateIndustry(p, s.Second);
             ValidateDemographics(p, s.Second);
+            ValidateWorks(p, s.Second);
             ValidateStationResearch(p, s.Second);
         }
         if (c.Settlements.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != c.Settlements.Length ||
