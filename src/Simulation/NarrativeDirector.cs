@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace SpaceRpg.Simulation;
+
+public enum DirectorActionKind { ReducedRations, WaterFirst, FoodFirst, DelegateMaintenance, AcceptDelivery, DeliverContract }
+public sealed record DirectorFact(string Id, string Text);
+public sealed record DirectorChoice(string Id, string Label, DirectorActionKind Kind, string? Target = null, Cargo? Cargo = null);
+public sealed record DirectorEncounter(string Id, int Priority, string Title, string Summary, string[] EvidenceIds, DirectorChoice[] Choices);
+public sealed record DirectorBrief(string Revision, long Second, DirectorFact[] Facts, DirectorEncounter[] Encounters);
+
+public sealed partial class SimulationCore
+{
+    private static string DirectorRevision(WorldState snapshot) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(snapshot))));
+
+    // Read-only, deterministic, no network dependency and no invented events.
+    public DirectorBrief GetDirectorBrief()
+    {
+        var s = Snapshot();
+        var facts = new List<DirectorFact>();
+        var encounters = new List<DirectorEncounter>();
+        var forecast = Forecast();
+        string Fact(string id, string value)
+        {
+            facts.Add(new DirectorFact(id, value));
+            return id;
+        }
+        void Add(string id, int priority, string title, string summary, IEnumerable<string> evidence,
+            params DirectorChoice[] choices)
+        {
+            // Choices are capabilities, not arbitrary generated commands. Dry-run
+            // against a fresh snapshot to avoid advertising presently invalid ones.
+            var valid = choices.Where(choice =>
+            {
+                try { Restore(s).ApplyDirectorChoice(choice); return true; }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.IO.InvalidDataException or OverflowException)
+                { return false; }
+            }).ToArray();
+            encounters.Add(new DirectorEncounter(id, priority, title, summary, evidence.ToArray(), valid));
+        }
+        string Invariant(FormattableString value) => value.ToString(CultureInfo.InvariantCulture);
+        var resources = Fact("ship:supplies", Invariant($"Food {s.FoodGrams / 1000m:F2} kg; water {s.WaterGrams / 1000m:F2} kg; blocked {s.Blocked}; rations {s.Rations}."));
+        if (s.Blocked != ResourceShortage.None || forecast.SecondsUntilShortage < 30 * SecondsPerDay)
+        {
+            var runway = Fact("ship:runway", Invariant($"Supply runway at current rates: {forecast.SecondsUntilShortage / 86400.0:F2} days; limiting supply {forecast.LimitingSupply}."));
+            var choices = new List<DirectorChoice>();
+            if (s.Rations == RationPolicy.Normal && forecast.LimitingSupply.HasFlag(ResourceShortage.Food))
+                choices.Add(new("ration", "Adopt reduced food rations (may lower morale)", DirectorActionKind.ReducedRations));
+            if (s.Economy != null && forecast.LimitingSupply.HasFlag(ResourceShortage.Water) && s.Economy.Policy != PowerPolicy.WaterFirst)
+                choices.Add(new("water", "Prioritize water recovery", DirectorActionKind.WaterFirst));
+            if (s.Economy != null && forecast.LimitingSupply.HasFlag(ResourceShortage.Food) && s.Economy.Policy != PowerPolicy.FoodFirst)
+                choices.Add(new("food", "Prioritize food production", DirectorActionKind.FoodFirst));
+            Add("ship:supply-risk", s.Blocked == ResourceShortage.None ? 95 : 100, "The limits of survival",
+                "The ship's available supplies constrain further travel. Review production, rationing and local trade. Current-rate forecasts are not guarantees.",
+                new[] { resources, runway }, choices.ToArray());
+        }
+        if (s.Maintenance is { } m && m.ConditionBasisPoints < 8000)
+        {
+            var condition = Fact("ship:recycler", Invariant($"Recycler condition {m.ConditionBasisPoints / 100.0:F2}%; management {m.Mode}."));
+            var choices = m.Mode != CrewManagementMode.Autonomous
+                ? new[] { new DirectorChoice("delegate", "Delegate maintenance to the crew", DirectorActionKind.DelegateMaintenance) }
+                : Array.Empty<DirectorChoice>();
+            Add("ship:maintenance", 85, "The cost of deferred repairs",
+                "Recycler deterioration threatens water efficiency. Review staffing, fatigue and repair-part reserves.",
+                new[] { condition }, choices);
+        }
+        if (s.LifeCycles is { } life)
+        {
+            var chief = s.Crew.FirstOrDefault(c => c.Id == life.ChiefEngineerId);
+            if (chief != null && chief.AgeYearsAt(s.Second) >= life.RetirementAge - 5)
+            {
+                var age = Fact("crew:chief", Invariant($"{chief.Name} ({chief.Id}), age {chief.AgeYearsAt(s.Second)}, engineering {chief.EngineeringSkill}; retirement age {life.RetirementAge}."));
+                var students = s.Crew.Where(c => c.IsAlive && c.MentorId == chief.Id).OrderBy(c => c.Id, StringComparer.Ordinal).ToArray();
+                var lineage = Fact("crew:successors", students.Length == 0 ? "No living residents record this chief as mentor." :
+                    string.Join("; ", students.Select(c => $"{c.Name} ({c.Id}), {c.LifeStage}, engineering {c.EngineeringSkill}.")));
+                Add("crew:succession", 65, "Who inherits the ship?",
+                    "The chief engineer is approaching retirement. Review the current generation's educational and succession records.",
+                    new[] { age, lineage });
+            }
+        }
+        if (s.Campaign is { } campaign)
+        {
+            foreach (var port in campaign.Settlements.OrderBy(p => p.Id, StringComparer.Ordinal))
+            {
+                if (port.Governance is not { } g || port.Industry is not { } i) continue;
+                if (g.ConfidenceEmergency || g.Policy == CivicPolicy.EmergencyConservation)
+                {
+                    var civic = Fact("civic:" + port.Id, $"{port.Name}: {g.Charter}; {g.Policy}; confidence {g.Confidence}/100; crisis {g.ConfidenceEmergency}.");
+                    var stock = Fact("reserves:" + port.Id, Invariant($"Food {port.Stock.Food / 1000m:F1}/{i.TargetStock.Food / 1000m:F1} kg target; water {port.Stock.Water / 1000m:F1}/{i.TargetStock.Water / 1000m:F1} kg target."));
+                    Add("civic:" + port.Id, g.ConfidenceEmergency ? 80 : 60, "A settlement under pressure",
+                        port.Name + " is operating under political or material stress. Inspect its reserves and funded requests; relief may help, but recovery requires time.",
+                        new[] { civic, stock });
+                }
+            }
+            foreach (var offer in DeliveryOffers())
+            {
+                var port = campaign.Settlements.Single(p => p.Id == offer.PortId);
+                string id = "offer:" + offer.PortId + ":" + offer.Cargo;
+                var proof = Fact(id, Invariant($"{port.Name} requests {offer.Kilograms} kg {offer.Cargo}; funded reward {offer.RewardCredits} credits."));
+                Add(id, offer.Cargo is Cargo.Food or Cargo.Water ? 75 : 45, "A request from " + port.Name,
+                    "A shortage-generated delivery offer is available. Acceptance reserves the reward, not the cargo or a feasible flight. Check storage, supplies and navigation before committing.",
+                    new[] { proof }, new DirectorChoice("accept", "Accept funded delivery", DirectorActionKind.AcceptDelivery, offer.PortId, offer.Cargo));
+            }
+            foreach (var contract in (campaign.Contracts ?? Array.Empty<DeliveryContract>()).Where(c => c.Status == ContractStatus.Accepted))
+            {
+                var port = campaign.Settlements.Single(p => p.Id == contract.PortId);
+                string id = "contract:" + contract.Id;
+                long remaining = contract.DeadlineSecond - s.Second;
+                var proof = Fact(id, Invariant($"{contract.Kilograms} kg {contract.Cargo} to {port.Name}; due day {contract.DeadlineSecond / 86400}; reward {contract.RewardCredits} credits; {remaining / 86400.0:F1} days remaining."));
+                Add(id, remaining <= 30 * SecondsPerDay ? 90 : 70, "An outstanding commitment",
+                    "The contract is active. Delivery requires sufficient cargo and docking at the requesting port before the deadline; expiry affects reputation.",
+                    new[] { proof }, new DirectorChoice("deliver", "Deliver contracted cargo", DirectorActionKind.DeliverContract, contract.Id));
+            }
+            foreach (var relation in (campaign.Relations ?? Array.Empty<DiplomaticRelation>()).Where(r => RelationStatus(r.Standing) == DiplomaticStatus.Strained))
+            {
+                string id = "diplomacy:" + relation.FirstPortId + ":" + relation.SecondPortId;
+                var proof = Fact(id, $"{relation.FirstPortId}/{relation.SecondPortId}: strained, standing {relation.Standing}.");
+                Add(id, 55, "Fractures between settlements",
+                    "Strained bilateral relations can increase purchase costs for vessels arriving from the other settlement.",
+                    new[] { proof });
+            }
+        }
+        // Historical evidence stays historical; no claim that an old condition
+        // still holds. Avoid flooding the brief with routine daily staffing.
+        foreach (var entry in s.History.Where(h => h.Kind is HistoryKind.CrewBorn or HistoryKind.CrewDied or
+            HistoryKind.CrewRetired or HistoryKind.EngineeringSuccession or HistoryKind.CrewBondFormed or
+            HistoryKind.CrewConflict or HistoryKind.ConfidenceCrisis or HistoryKind.ConfidenceRecovered or
+            HistoryKind.ContractDelivered or HistoryKind.ContractExpired).TakeLast(5).Reverse())
+        {
+            string id = "history:" + entry.Sequence.ToString(CultureInfo.InvariantCulture);
+            var proof = Fact(id, Invariant($"Recorded day {entry.Second / 86400.0:F2}: {entry.Kind}: {entry.Detail}"));
+            Add(id, 20, "From the chronicle: " + entry.Kind,
+                "A recorded historical event. Its consequences remain in the campaign record.",
+                new[] { proof });
+        }
+        return new DirectorBrief(DirectorRevision(s), s.Second, facts.ToArray(), encounters
+            .OrderByDescending(e => e.Priority).ThenBy(e => e.Id, StringComparer.Ordinal).ToArray());
+    }
+
+    private void ApplyDirectorChoice(DirectorChoice choice)
+    {
+        switch (choice.Kind)
+        {
+            case DirectorActionKind.ReducedRations: SetRations(RationPolicy.Reduced); break;
+            case DirectorActionKind.WaterFirst: SetPowerPolicy(PowerPolicy.WaterFirst); break;
+            case DirectorActionKind.FoodFirst: SetPowerPolicy(PowerPolicy.FoodFirst); break;
+            case DirectorActionKind.DelegateMaintenance: DelegateMaintenance(); break;
+            case DirectorActionKind.AcceptDelivery: AcceptDelivery(choice.Target!, choice.Cargo!.Value); break;
+            case DirectorActionKind.DeliverContract: DeliverContract(choice.Target!); break;
+            default: throw new ArgumentException("Unsupported narrative capability.");
+        }
+    }
+
+    // A model or UI can only return IDs from the current brief. Never accept
+    // supplied action payloads, quantities, prose or direct state mutations.
+    public void ExecuteDirectorChoice(string revision, string encounterId, string choiceId)
+    {
+        var brief = GetDirectorBrief();
+        if (!string.Equals(revision, brief.Revision, StringComparison.Ordinal))
+            throw new InvalidOperationException("The world changed. Refresh the narrative briefing.");
+        var encounter = brief.Encounters.SingleOrDefault(e => e.Id == encounterId);
+        var choice = encounter?.Choices.SingleOrDefault(c => c.Id == choiceId)
+            ?? throw new InvalidOperationException("This narrative choice is not currently available.");
+        ApplyDirectorChoice(choice);
+        Record(HistoryKind.DirectorDecision, $"{encounterId}: {choiceId}");
+    }
+
+    // Optional presenter boundary: external ranking can reorder existing IDs
+    // only. All original content and evidence are still taken from this core.
+    public static DirectorEncounter[] RankDirectorEncounters(DirectorBrief brief, string[] rankedIds)
+    {
+        ArgumentNullException.ThrowIfNull(brief);
+        ArgumentNullException.ThrowIfNull(rankedIds);
+        var byId = brief.Encounters.ToDictionary(e => e.Id, StringComparer.Ordinal);
+        if (rankedIds.Length > byId.Count || rankedIds.Any(id => id == null || !byId.ContainsKey(id)) ||
+            rankedIds.Distinct(StringComparer.Ordinal).Count() != rankedIds.Length)
+            throw new ArgumentException("Presenter returned unknown or duplicate encounter IDs.");
+        var included = rankedIds.ToHashSet(StringComparer.Ordinal);
+        // Critical survival warnings cannot be hidden or demoted by a presenter.
+        return brief.Encounters.Where(e => e.Priority >= 95)
+            .Concat(rankedIds.Select(id => byId[id]).Where(e => e.Priority < 95))
+            .Concat(brief.Encounters.Where(e => e.Priority < 95 && !included.Contains(e.Id))).ToArray();
+    }
+}
