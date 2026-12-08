@@ -82,6 +82,25 @@ public partial class VoyageConsole : Control
             var after = Require().Core.Snapshot();
             if (after.Stage != VoyageStage.Arrived || after.Blocked != ResourceShortage.None)
                 throw new InvalidOperationException("Default voyage did not arrive.");
+            // A second expedition cannot arrive on normal food rations.
+            food.Value = 2.4;
+            Start();
+            if (Require().Core.Forecast().FoodBalanceAtArrivalGrams >= 0)
+                throw new InvalidOperationException("Expected a projected food shortage.");
+            Require().Core.SetRations(RationPolicy.Reduced);
+            if (Require().Core.Forecast().FoodBalanceAtArrivalGrams <= 0)
+                throw new InvalidOperationException("Rationing should make the voyage viable.");
+            Advance(30);
+            var crew = Require().Core.Snapshot().Crew;
+            if (crew[0].Morale <= crew[3].Morale)
+                throw new InvalidOperationException("Expected distinct crew reactions to rationing.");
+            Require().Core.Save(temporary);
+            simulation = new MissionSimulation(SimulationCore.Load(temporary));
+            if (Require().Core.Snapshot().Rations != RationPolicy.Reduced)
+                throw new InvalidOperationException("Ration policy did not persist.");
+            AdvanceMilestone();
+            if (Require().Core.Snapshot().Stage != VoyageStage.Arrived)
+                throw new InvalidOperationException("Rationed voyage did not arrive.");
             Refresh();
             GD.Print("VOYAGE_SMOKE_PASSED");
             GetTree().Quit(0);
